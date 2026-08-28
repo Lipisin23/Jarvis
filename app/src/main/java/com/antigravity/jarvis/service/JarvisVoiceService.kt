@@ -882,17 +882,7 @@ class JarvisVoiceService : Service() {
         isOnline: Boolean,
         onToolExecuted: (String, String) -> Unit
     ): String {
-        if (command is LocalCommand.Search && !isOnline) {
-            return "Сейчас нет подключения к интернету. Поисковый запрос не изменён: «${command.query}». " +
-                    "Остальные локальные команды продолжают работать."
-        }
-
         val (toolName, arguments) = when (command) {
-            is LocalCommand.Search -> "search_web" to mapOf("query" to command.query)
-            is LocalCommand.Weather -> "get_weather" to mapOf("city" to command.city)
-            is LocalCommand.MediaControl -> "control_media" to mapOf("action" to command.action)
-            is LocalCommand.SetVolume -> "set_volume" to mapOf("percent" to command.percent)
-            is LocalCommand.PlayMusic -> "play_music" to mapOf("query" to command.query)
             is LocalCommand.TypeText -> "text" to mapOf("input" to command.text)
             is LocalCommand.OpenApp -> "open_app" to mapOf("app_name" to command.appName)
             is LocalCommand.Tap -> "tap" to mapOf("target" to command.target)

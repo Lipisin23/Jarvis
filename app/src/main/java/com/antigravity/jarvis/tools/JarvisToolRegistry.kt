@@ -20,108 +20,10 @@ class JarvisToolRegistry(private val context: Context) {
     val deviceInfoTools = DeviceInfoTools(context)
     private val systemControlTools = SystemControlTools(context)
     private val browserTools = BrowserTools(context)
-    private val webTools = WebTools(context)
-    private val mediaTools = MediaTools(context)
-    private val navAndMediaTools = NavigationAndMediaTools(context)
     private val gson = Gson()
 
     fun getOpenAiTools(): List<ToolDefinitionDto> {
         return listOf(
-            ToolDefinitionDto(
-                function = FunctionDefinitionDto(
-                    name = "search_web",
-                    description = "Внутренний поиск в интернете в фоновом режиме (работает мгновенно даже при заблокированном экране). Находит актуальные факты, курсы валют, новости, информацию с сайтов.",
-                    parameters = mapOf(
-                        "type" to "object",
-                        "properties" to mapOf(
-                            "query" to mapOf("type" to "string", "description" to "Поисковый запрос (например: курс доллара, новости)")
-                        ),
-                        "required" to listOf("query")
-                    )
-                )
-            ),
-            ToolDefinitionDto(
-                function = FunctionDefinitionDto(
-                    name = "fetch_web_page",
-                    description = "Фоновое скачивание и чтение содержимого веб-страницы или статьи по URL (работает без открытия браузера при заблокированном экране)",
-                    parameters = mapOf(
-                        "type" to "object",
-                        "properties" to mapOf(
-                            "url" to mapOf("type" to "string", "description" to "Ссылка (URL) страницы для чтения")
-                        ),
-                        "required" to listOf("url")
-                    )
-                )
-            ),
-            ToolDefinitionDto(
-                function = FunctionDefinitionDto(
-                    name = "get_weather",
-                    description = "Узнать точную текущую погоду, прогноз на сегодня, температуру, осадки и ветер в указанном городе в фоновом режиме (работает мгновенно даже при заблокированном экране)",
-                    parameters = mapOf(
-                        "type" to "object",
-                        "properties" to mapOf(
-                            "city" to mapOf("type" to "string", "description" to "Название города")
-                        ),
-                        "required" to listOf("city")
-                    )
-                )
-            ),
-            ToolDefinitionDto(
-                function = FunctionDefinitionDto(
-                    name = "get_wikipedia",
-                    description = "Получить точную энциклопедическую справку и факты из Википедии в фоновом режиме (работает при заблокированном экране)",
-                    parameters = mapOf(
-                        "type" to "object",
-                        "properties" to mapOf(
-                            "topic" to mapOf("type" to "string", "description" to "Тема, персона или термин")
-                        ),
-                        "required" to listOf("topic")
-                    )
-                )
-            ),
-            ToolDefinitionDto(
-                function = FunctionDefinitionDto(
-                    name = "control_media",
-                    description = "Управление воспроизведением музыки и медиаплеером в фоновом режиме (работает ДАЖЕ ПРИ ЗАБЛОКИРОВАННОМ ЭКРАНЕ без открытия приложений). Действия: 'play' (продолжить/включить), 'pause' (пауза/остановить), 'toggle' (плей/пауза), 'next' (следующий трек), 'previous' (предыдущий трек), 'volume_up' (прибавить громкость), 'volume_down' (убавить громкость), 'mute' (выключить звук), 'unmute' (включить звук).",
-                    parameters = mapOf(
-                        "type" to "object",
-                        "properties" to mapOf(
-                            "action" to mapOf(
-                                "type" to "string",
-                                "description" to "Действие: play, pause, toggle, next, previous, volume_up, volume_down, mute, unmute"
-                            )
-                        ),
-                        "required" to listOf("action")
-                    )
-                )
-            ),
-            ToolDefinitionDto(
-                function = FunctionDefinitionDto(
-                    name = "set_volume",
-                    description = "Установить точный уровень громкости медиа от 0 до 100% в фоновом режиме (работает при заблокированном экране)",
-                    parameters = mapOf(
-                        "type" to "object",
-                        "properties" to mapOf(
-                            "percent" to mapOf("type" to "integer", "description" to "Процент громкости (0..100)")
-                        ),
-                        "required" to listOf("percent")
-                    )
-                )
-            ),
-            ToolDefinitionDto(
-                function = FunctionDefinitionDto(
-                    name = "play_music",
-                    description = "Найти и включить песню, трек или исполнителя в Яндекс Музыке, VK Музыке, Spotify или YouTube",
-                    parameters = mapOf(
-                        "type" to "object",
-                        "properties" to mapOf(
-                            "query" to mapOf("type" to "string", "description" to "Название трека, исполнителя или альбома"),
-                            "service" to mapOf("type" to "string", "description" to "Музыкальный сервис: yandex, vk, spotify, youtube")
-                        ),
-                        "required" to listOf("query")
-                    )
-                )
-            ),
             ToolDefinitionDto(
                 function = FunctionDefinitionDto(
                     name = "tap",
@@ -308,35 +210,6 @@ class JarvisToolRegistry(private val context: Context) {
             "wait" -> {
                 val sec = argsObj.get("seconds")?.asInt ?: 2
                 systemControlTools.executeAgentAction("wait", sec, null, sec.toString(), null)
-            }
-            "search_web", "search_internet" -> {
-                val query = argsObj.get("query")?.asString ?: ""
-                webTools.searchWebHeadless(query)
-            }
-            "fetch_web_page", "read_web_page" -> {
-                val url = argsObj.get("url")?.asString ?: ""
-                webTools.fetchWebPageHeadless(url)
-            }
-            "get_weather" -> {
-                val city = argsObj.get("city")?.asString ?: "Москва"
-                webTools.getQuickWeather(city)
-            }
-            "get_wikipedia" -> {
-                val topic = argsObj.get("topic")?.asString ?: ""
-                webTools.getWikipediaSummary(topic)
-            }
-            "control_media", "media_control", "music_control" -> {
-                val action = argsObj.get("action")?.asString ?: "toggle"
-                mediaTools.controlMedia(action)
-            }
-            "set_volume", "volume_set" -> {
-                val percent = argsObj.get("percent")?.asInt ?: argsObj.get("volume")?.asInt ?: 50
-                mediaTools.setVolumePercent(percent)
-            }
-            "play_music", "play_track" -> {
-                val query = argsObj.get("query")?.asString ?: argsObj.get("track")?.asString ?: ""
-                val service = argsObj.get("service")?.asString ?: "yandex"
-                navAndMediaTools.playMusicQuery(query, service)
             }
             "inspect_screen", "read_screen_content", "get_web_search_results", "agent_step" -> {
                 systemControlTools.inspectScreen()

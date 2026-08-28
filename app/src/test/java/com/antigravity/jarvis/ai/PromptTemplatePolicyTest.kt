@@ -7,18 +7,6 @@ class PromptTemplatePolicyTest {
     private val prompt = PromptTemplate.getSystemPrompt()
 
     @Test
-    fun describesBackgroundWebAndWeatherTools() {
-        assertTrue(prompt.contains("search_web(query)"))
-        assertTrue(prompt.contains("get_weather(city)"))
-        assertTrue(prompt.contains("fetch_web_page(url)"))
-        assertTrue(prompt.contains("get_wikipedia(topic)"))
-        assertTrue(prompt.contains("control_media(action)"))
-        assertTrue(prompt.contains("set_volume(percent)"))
-        assertTrue(prompt.contains("play_music(query, service)"))
-        assertTrue(prompt.contains("ДАЖЕ ПРИ ЗАБЛОКИРОВАННОМ ЭКРАНЕ"))
-    }
-
-    @Test
     fun describesAppAgentUiActionSpace() {
         assertTrue(prompt.contains("open_app(app_name)"))
         assertTrue(prompt.contains("tap(element, target, x, y)"))
