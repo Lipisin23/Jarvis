@@ -12,6 +12,9 @@ class PromptTemplatePolicyTest {
         assertTrue(prompt.contains("get_weather(city)"))
         assertTrue(prompt.contains("fetch_web_page(url)"))
         assertTrue(prompt.contains("get_wikipedia(topic)"))
+        assertTrue(prompt.contains("control_media(action)"))
+        assertTrue(prompt.contains("set_volume(percent)"))
+        assertTrue(prompt.contains("play_music(query, service)"))
         assertTrue(prompt.contains("ДАЖЕ ПРИ ЗАБЛОКИРОВАННОМ ЭКРАНЕ"))
     }
 

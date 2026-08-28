@@ -7,6 +7,9 @@ package com.antigravity.jarvis.ai
 sealed interface LocalCommand {
     data class Search(val query: String) : LocalCommand
     data class Weather(val city: String) : LocalCommand
+    data class MediaControl(val action: String) : LocalCommand
+    data class SetVolume(val percent: Int) : LocalCommand
+    data class PlayMusic(val query: String) : LocalCommand
     data class TypeText(val text: String) : LocalCommand
     data class OpenApp(val appName: String) : LocalCommand
     data class Tap(val target: String) : LocalCommand
@@ -56,6 +59,22 @@ object LocalCommandRouter {
             ?.let { return LocalCommand.Tap(it) }
 
         when {
+            normalized in setOf("пауза", "стоп музыка", "останови музыку", "поставь на паузу", "паузу", "останови воспроизведение") ->
+                return LocalCommand.MediaControl("pause")
+            normalized in setOf("продолжи музыку", "включи музыку", "плей", "играй", "сними с паузы", "продолжи воспроизведение") ->
+                return LocalCommand.MediaControl("play")
+            normalized in setOf("переключи трек", "следующий трек", "следующая песня", "перемотай вперед", "дальше", "следующий") ->
+                return LocalCommand.MediaControl("next")
+            normalized in setOf("предыдущий трек", "предыдущая песня", "перемотай назад", "назад трек", "предыдущий") ->
+                return LocalCommand.MediaControl("previous")
+            normalized in setOf("громче", "сделай громче", "прибавь громкость", "увеличь громкость") ->
+                return LocalCommand.MediaControl("volume_up")
+            normalized in setOf("тише", "сделай тише", "убавь громкость", "уменьши громкость") ->
+                return LocalCommand.MediaControl("volume_down")
+            normalized in setOf("выключи звук", "без звука", "мут") ->
+                return LocalCommand.MediaControl("mute")
+            normalized in setOf("включи звук", "верни звук") ->
+                return LocalCommand.MediaControl("unmute")
             normalized in setOf("назад", "вернись назад", "нажми назад") -> return LocalCommand.Back
             normalized in setOf("домой", "на главный экран", "открой главный экран") -> return LocalCommand.Home
             normalized.contains("что на экране") || normalized in setOf("прочитай экран", "осмотри экран") ->
@@ -77,6 +96,12 @@ object LocalCommandRouter {
             normalized.contains("листай вправо") || normalized.contains("смахни вправо") ->
                 return LocalCommand.Scroll("right")
         }
+
+        Regex("^(?:поставь|установи|сделай)?\\s*громкость\\s*(?:на)?\\s*(\\d+)\\s*%?$", RegexOption.IGNORE_CASE)
+            .matchEntire(normalized)?.let {
+                val pct = it.groupValues[1].toIntOrNull() ?: 50
+                return LocalCommand.SetVolume(pct)
+            }
 
         Regex("^\\s*открой\\s+настройки(?:\\s+(.+?))?\\s*$", RegexOption.IGNORE_CASE)
             .matchEntire(userText)?.let { match ->
