@@ -96,6 +96,36 @@ class TextToSpeechHelper(
         }
     }
 
+    /**
+     * Splits long text into natural sentence chunks for rapid pipelined TTS.
+     * The first short sentence starts playing in ~300ms while following sentences
+     * are synthesized concurrently in the background.
+     */
+    private fun splitIntoSentences(text: String): List<String> {
+        val clean = text.trim()
+        if (clean.length < 80) return listOf(clean)
+
+        val rawChunks = clean.split(Regex("(?<=[.!?…])\\s+|\\n+")).map { it.trim() }.filter { it.isNotBlank() }
+        if (rawChunks.size <= 1) return listOf(clean)
+
+        val result = mutableListOf<String>()
+        var current = StringBuilder()
+        for (chunk in rawChunks) {
+            if (current.isEmpty()) {
+                current.append(chunk)
+            } else if (current.length + chunk.length < 110) {
+                current.append(" ").append(chunk)
+            } else {
+                result.add(current.toString())
+                current = StringBuilder(chunk)
+            }
+        }
+        if (current.isNotEmpty()) {
+            result.add(current.toString())
+        }
+        return result
+    }
+
     private fun speakWithFishAudio(voiceText: String) {
         val apiKey = preferences.fishAudioApiKey
         if (apiKey.isBlank()) {
@@ -104,40 +134,160 @@ class TextToSpeechHelper(
             return
         }
 
+        val sentences = splitIntoSentences(voiceText)
+        val voiceId = preferences.selectedVoiceReferenceId
+        val speed = preferences.ttsSpeed
+        val model = preferences.fishAudioModel
+
         currentSynthesisJob = coroutineScope.launch {
-            val voiceId = preferences.selectedVoiceReferenceId
-            val speed = preferences.ttsSpeed
-            val model = preferences.fishAudioModel
-
-            Log.d(TAG, "Synthesizing with Fish Audio: voiceId=$voiceId, model=$model, speed=$speed")
-
-            val audioBytes = fishAudioClient.synthesize(
-                text = voiceText,
-                apiKey = apiKey,
-                referenceId = voiceId,
-                speed = speed,
-                model = model
-            )
-
-            if (audioBytes != null && audioBytes.isNotEmpty()) {
-                val tempAudioFile = saveAudioToCache(audioBytes)
-                if (tempAudioFile != null) {
-                    playAudioFile(tempAudioFile, onFail = {
-                        Log.w(TAG, "Fish Audio playback failed, falling back to System TTS")
+            if (sentences.size == 1) {
+                // Single chunk fast path
+                val audioBytes = fishAudioClient.synthesize(
+                    text = sentences[0],
+                    apiKey = apiKey,
+                    referenceId = voiceId,
+                    speed = speed,
+                    model = model
+                )
+                if (audioBytes != null && audioBytes.isNotEmpty()) {
+                    playAudioBytes(audioBytes, onFinished = {
+                        notifySpeechFinished()
+                    }, onFail = {
                         speakWithSystemTts(voiceText)
                     })
-                    return@launch
+                } else {
+                    speakWithSystemTts(voiceText)
+                }
+            } else {
+                // Multi-chunk pipeline: Stream sentences sequentially through channel
+                val audioChannel = kotlinx.coroutines.channels.Channel<ByteArray?>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+
+                // Background synthesis producer
+                val producerJob = launch(Dispatchers.IO) {
+                    for (sentence in sentences) {
+                        try {
+                            val audioBytes = fishAudioClient.synthesize(
+                                text = sentence,
+                                apiKey = apiKey,
+                                referenceId = voiceId,
+                                speed = speed,
+                                model = model
+                            )
+                            audioChannel.send(audioBytes)
+                            if (audioBytes == null) {
+                                break
+                            }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Error synthesizing chunk in pipeline: ${e.message}")
+                            audioChannel.send(null)
+                            break
+                        }
+                    }
+                    audioChannel.close()
+                }
+
+                // Sequential audio playback consumer
+                var playedAny = false
+                var failed = false
+
+                for (audioBytes in audioChannel) {
+                    if (audioBytes == null || audioBytes.isEmpty()) {
+                        failed = true
+                        break
+                    }
+                    val playedSuccessfully = kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { continuation ->
+                        playAudioBytes(audioBytes, onFinished = {
+                            if (continuation.isActive) continuation.resumeWith(Result.success(true))
+                        }, onFail = {
+                            if (continuation.isActive) continuation.resumeWith(Result.success(false))
+                        })
+                    }
+                    if (!playedSuccessfully) {
+                        failed = true
+                        break
+                    }
+                    playedAny = true
+                }
+
+                producerJob.cancel()
+
+                if (failed && !playedAny) {
+                    Log.w(TAG, "Pipelined Fish Audio failed completely; falling back to System TTS")
+                    speakWithSystemTts(voiceText)
+                } else {
+                    notifySpeechFinished()
                 }
             }
-
-            Log.w(TAG, "Fish Audio synthesis failed or returned empty; using System TTS fallback")
-            speakWithSystemTts(voiceText)
         }
+    }
+
+    private fun playAudioBytes(
+        audioBytes: ByteArray,
+        onFinished: () -> Unit,
+        onFail: () -> Unit
+    ) {
+        try {
+            releaseMediaPlayer()
+
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+
+                // High-speed direct RAM playback via MediaDataSource (API 23+)
+                val dataSource = ByteArrayMediaDataSource(audioBytes)
+                setDataSource(dataSource)
+
+                setOnPreparedListener { player ->
+                    try {
+                        player.start()
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to start MediaPlayer playback", e)
+                        onFail()
+                    }
+                }
+                setOnCompletionListener {
+                    onFinished()
+                }
+                setOnErrorListener { _, what, extra ->
+                    Log.e(TAG, "MediaPlayer error: what=$what, extra=$extra")
+                    onFail()
+                    true
+                }
+                prepareAsync()
+            }
+            mediaPlayer = mp
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to initialize in-memory MediaPlayer, trying disk cache fallback", e)
+            coroutineScope.launch {
+                val tempAudioFile = saveAudioToCache(audioBytes)
+                if (tempAudioFile != null) {
+                    playAudioFile(tempAudioFile, onFinished = onFinished, onFail = onFail)
+                } else {
+                    onFail()
+                }
+            }
+        }
+    }
+
+    private class ByteArrayMediaDataSource(private val data: ByteArray) : android.media.MediaDataSource() {
+        override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+            if (position >= data.size) return -1
+            val length = minOf(size, (data.size - position).toInt())
+            System.arraycopy(data, position.toInt(), buffer, offset, length)
+            return length
+        }
+
+        override fun getSize(): Long = data.size.toLong()
+        override fun close() {}
     }
 
     private suspend fun saveAudioToCache(audioBytes: ByteArray): File? = withContext(Dispatchers.IO) {
         try {
-            val tempFile = File(context.cacheDir, "jarvis_voice_temp.mp3")
+            val tempFile = File(context.cacheDir, "jarvis_voice_temp_${System.currentTimeMillis()}.mp3")
             if (tempFile.exists()) {
                 tempFile.delete()
             }
@@ -152,7 +302,7 @@ class TextToSpeechHelper(
         }
     }
 
-    private fun playAudioFile(audioFile: File, onFail: () -> Unit) {
+    private fun playAudioFile(audioFile: File, onFinished: () -> Unit, onFail: () -> Unit) {
         try {
             releaseMediaPlayer()
 
@@ -173,10 +323,12 @@ class TextToSpeechHelper(
                     }
                 }
                 setOnCompletionListener {
-                    notifySpeechFinished()
+                    try { audioFile.delete() } catch (_: Exception) {}
+                    onFinished()
                 }
                 setOnErrorListener { _, what, extra ->
                     Log.e(TAG, "MediaPlayer error: what=$what, extra=$extra")
+                    try { audioFile.delete() } catch (_: Exception) {}
                     onFail()
                     true
                 }
