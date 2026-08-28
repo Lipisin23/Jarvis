@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Segmented reactor halo -->
+    <path
+        android:strokeColor="#32F2FF"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:pathData="M54,20 A34,34 0 0,1 83.4,37 M88,54 A34,34 0 0,1 71,83.4 M54,88 A34,34 0 0,1 24.6,71 M20,54 A34,34 0 0,1 37,24.6" />
+    <path
+        android:strokeColor="#167DFF"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M43,23 A33,33 0 0,1 65,23 M85,43 A33,33 0 0,1 85,65 M65,85 A33,33 0 0,1 43,85 M23,65 A33,33 0 0,1 23,43" />
+    <!-- Inner rings and angular armour -->
+    <path
+        android:strokeColor="#6CFAFF"
+        android:strokeWidth="1.6"
+        android:pathData="M54,30 A24,24 0 1,1 53.9,30" />
+    <path
+        android:fillColor="#102F5C"
+        android:strokeColor="#00E5FF"
+        android:strokeWidth="2"
+        android:pathData="M54,35 L70.5,44.5 L70.5,63.5 L54,73 L37.5,63.5 L37.5,44.5 Z" />
+    <path
+        android:fillColor="#00D9FF"
+        android:pathData="M54,41 L65.3,47.5 L65.3,60.5 L54,67 L42.7,60.5 L42.7,47.5 Z" />
+    <path
+        android:fillColor="#D9FFFF"
+        android:pathData="M54,46 A8,8 0 1,1 53.9,46" />
+    <path
+        android:fillColor="#167DFF"
+        android:pathData="M54,50 A4,4 0 1,1 53.9,50" />
+    <!-- Circuit spokes -->
+    <path
+        android:strokeColor="#79F8FF"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:pathData="M54,30 L54,24 M54,78 L54,84 M30,54 L24,54 M78,54 L84,54 M37,37 L32.5,32.5 M71,71 L75.5,75.5 M37,71 L32.5,75.5 M71,37 L75.5,32.5" />
+</vector>

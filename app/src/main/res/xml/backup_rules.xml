@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <include domain="sharedpref" path="."/>
+    <!-- API credentials and legacy plaintext values must never leave the device. -->
+    <exclude domain="sharedpref" path="jarvis_secure_prefs.xml"/>
+    <exclude domain="sharedpref" path="jarvis_prefs.xml"/>
+</full-backup-content>

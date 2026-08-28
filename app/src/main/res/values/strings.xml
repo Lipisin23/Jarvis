@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Jarvis</string>
+    <string name="headset_assistant_name">Jarvis</string>
+    <string name="service_running_title">Jarvis активен</string>
+    <string name="service_running_desc">Скажите «Джарвис» для активации</string>
+    <string name="accessibility_service_description">Jarvis Accessibility Service позволяет ассистенту автоматизировать нажатия и выполнять глубокие команды на смартфоне.</string>
+</resources>
