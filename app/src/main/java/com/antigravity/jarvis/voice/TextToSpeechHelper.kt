@@ -1,4 +1,4 @@
-﻿package com.antigravity.jarvis.voice
+package com.antigravity.jarvis.voice
 
 import android.content.Context
 import android.media.AudioAttributes
@@ -97,6 +97,13 @@ class TextToSpeechHelper(
     }
 
     private fun speakWithFishAudio(voiceText: String) {
+        val apiKey = preferences.fishAudioApiKey
+        if (apiKey.isBlank()) {
+            Log.w(TAG, "Fish Audio API key is not configured; using System TTS fallback")
+            speakWithSystemTts(voiceText)
+            return
+        }
+
         currentSynthesisJob = coroutineScope.launch {
             val voiceId = preferences.selectedVoiceReferenceId
             val speed = preferences.ttsSpeed
@@ -106,6 +113,7 @@ class TextToSpeechHelper(
 
             val audioBytes = fishAudioClient.synthesize(
                 text = voiceText,
+                apiKey = apiKey,
                 referenceId = voiceId,
                 speed = speed,
                 model = model

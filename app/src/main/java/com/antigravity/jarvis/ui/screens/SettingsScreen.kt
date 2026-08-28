@@ -107,6 +107,10 @@ fun SettingsScreen(
     var wakeSensitivity by remember { mutableStateOf(preferences.wakeSensitivity) }
 
     // TTS & Voice Management States
+    var ttsEngine by remember { mutableStateOf(preferences.ttsEngine) }
+    var fishAudioApiKey by remember { mutableStateOf(preferences.fishAudioApiKey) }
+    var showFishAudioKey by remember { mutableStateOf(false) }
+    var ttsPitch by remember { mutableFloatStateOf(preferences.ttsPitch) }
     var selectedVoiceRefId by remember { mutableStateOf(preferences.selectedVoiceReferenceId) }
     var availableVoices by remember { mutableStateOf(preferences.getAllVoices()) }
     var showAddVoiceDialog by remember { mutableStateOf(false) }
@@ -301,133 +305,218 @@ fun SettingsScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // 2. TTS Voice Selection Card (Fish Audio AI)
-        SettingsCard(title = "СИНТЕЗ РЕЧИ: ГОЛОСА (FISH AUDIO AI)") {
+        // 2. TTS Voice & Engine Selection Card
+        SettingsCard(title = "СИНТЕЗ РЕЧИ: НАСТРОЙКА ГОЛОСА (TTS)") {
             Text(
-                text = "Качественный нейросетевой голос. Выберите голос ассистента или добавьте новый:",
+                text = "Выберите движок озвучки ответов ассистента:",
                 style = MaterialTheme.typography.bodySmall.copy(color = JarvisTextSecondary)
             )
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // Voices List
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                availableVoices.forEach { voice ->
-                    val isSelected = selectedVoiceRefId.equals(voice.referenceId, ignoreCase = true)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (isSelected) JarvisCyan.copy(alpha = 0.15f) else JarvisSurfaceElevated)
-                            .border(
-                                1.dp,
-                                if (isSelected) JarvisCyan else JarvisBorder,
-                                RoundedCornerShape(10.dp)
+            // Engine Selector Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SensitivityChip(
+                    label = "⚡ Fish Audio AI",
+                    desc = "Нейросеть",
+                    isSelected = ttsEngine == "fish_audio",
+                    modifier = Modifier.weight(1f),
+                    onClick = { ttsEngine = "fish_audio" }
+                )
+                SensitivityChip(
+                    label = "🔊 Системный TTS",
+                    desc = "Встроенный",
+                    isSelected = ttsEngine == "system",
+                    modifier = Modifier.weight(1f),
+                    onClick = { ttsEngine = "system" }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            if (ttsEngine == "fish_audio") {
+                // Fish Audio API Key Field
+                OutlinedTextField(
+                    value = fishAudioApiKey,
+                    onValueChange = { fishAudioApiKey = it },
+                    label = { Text("Fish Audio API Key (sk-...)") },
+                    leadingIcon = { Icon(Icons.Default.Key, contentDescription = null, tint = JarvisCyan) },
+                    trailingIcon = {
+                        IconButton(onClick = { showFishAudioKey = !showFishAudioKey }) {
+                            Icon(
+                                if (showFishAudioKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = null,
+                                tint = JarvisTextSecondary
                             )
-                            .clickable {
-                                selectedVoiceRefId = voice.referenceId
-                                preferences.selectedVoiceReferenceId = voice.referenceId
-                            }
-                            .padding(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        }
+                    },
+                    visualTransformation = if (showFishAudioKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = JarvisCyan,
+                        unfocusedBorderColor = JarvisBorder,
+                        focusedContainerColor = JarvisSurfaceElevated,
+                        unfocusedContainerColor = JarvisSurfaceElevated
+                    )
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    text = "Выберите голос ассистента из каталога:",
+                    style = MaterialTheme.typography.bodySmall.copy(color = JarvisTextSecondary)
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Voices List
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    availableVoices.forEach { voice ->
+                        val isSelected = selectedVoiceRefId.equals(voice.referenceId, ignoreCase = true)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSelected) JarvisCyan.copy(alpha = 0.15f) else JarvisSurfaceElevated)
+                                .border(
+                                    1.dp,
+                                    if (isSelected) JarvisCyan else JarvisBorder,
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .clickable {
+                                    selectedVoiceRefId = voice.referenceId
+                                    preferences.selectedVoiceReferenceId = voice.referenceId
+                                }
+                                .padding(12.dp)
                         ) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Icon(
-                                    imageVector = if (isSelected) Icons.Default.Check else Icons.Default.RecordVoiceOver,
-                                    contentDescription = null,
-                                    tint = if (isSelected) JarvisCyan else JarvisTextSecondary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = voice.name,
-                                            style = MaterialTheme.typography.bodyLarge.copy(
-                                                color = if (isSelected) JarvisCyan else JarvisTextPrimary,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                            )
-                                        )
-                                        if (voice.isPreset) {
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(4.dp))
-                                                    .background(JarvisCyan.copy(alpha = 0.2f))
-                                                    .padding(horizontal = 5.dp, vertical = 2.dp)
-                                            ) {
-                                                Text(
-                                                    text = "Базовый",
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        color = JarvisCyan,
-                                                        fontSize = 9.sp
-                                                    )
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Text(
-                                        text = "ID: " + voice.referenceId.take(12) + "...",
-                                        style = MaterialTheme.typography.labelSmall.copy(color = JarvisTextSecondary)
-                                    )
-                                }
-                            }
-
-                            if (!voice.isPreset) {
-                                IconButton(
-                                    onClick = {
-                                        preferences.deleteCustomVoice(voice.referenceId)
-                                        availableVoices = preferences.getAllVoices()
-                                        selectedVoiceRefId = preferences.selectedVoiceReferenceId
-                                        Toast.makeText(context, "Голос «${voice.name}» удален", Toast.LENGTH_SHORT).show()
-                                    },
-                                    modifier = Modifier.size(28.dp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Delete,
-                                        contentDescription = "Удалить голос",
-                                        tint = JarvisRed.copy(alpha = 0.8f),
-                                        modifier = Modifier.size(18.dp)
+                                        imageVector = if (isSelected) Icons.Default.Check else Icons.Default.RecordVoiceOver,
+                                        contentDescription = null,
+                                        tint = if (isSelected) JarvisCyan else JarvisTextSecondary,
+                                        modifier = Modifier.size(20.dp)
                                     )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = voice.name,
+                                                style = MaterialTheme.typography.bodyLarge.copy(
+                                                    color = if (isSelected) JarvisCyan else JarvisTextPrimary,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                                )
+                                            )
+                                            if (voice.isPreset) {
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(4.dp))
+                                                        .background(JarvisCyan.copy(alpha = 0.2f))
+                                                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "Базовый",
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            color = JarvisCyan,
+                                                            fontSize = 9.sp
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            text = "ID: " + voice.referenceId.take(12) + "...",
+                                            style = MaterialTheme.typography.labelSmall.copy(color = JarvisTextSecondary)
+                                        )
+                                    }
+                                }
+
+                                if (!voice.isPreset) {
+                                    IconButton(
+                                        onClick = {
+                                            preferences.deleteCustomVoice(voice.referenceId)
+                                            availableVoices = preferences.getAllVoices()
+                                            selectedVoiceRefId = preferences.selectedVoiceReferenceId
+                                            Toast.makeText(context, "Голос «${voice.name}» удален", Toast.LENGTH_SHORT).show()
+                                        },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Delete,
+                                            contentDescription = "Удалить голос",
+                                            tint = JarvisRed.copy(alpha = 0.8f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Add Custom Voice Button
+                OutlinedButton(
+                    onClick = { showAddVoiceDialog = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = JarvisCyan)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(text = "ДОБАВИТЬ СВОЙ ГОЛОС", fontWeight = FontWeight.Bold)
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text("Скорость речи: ${String.format("%.2f", ttsSpeed)}x", style = MaterialTheme.typography.bodyLarge)
+                Slider(
+                    value = ttsSpeed,
+                    onValueChange = { ttsSpeed = it },
+                    valueRange = 0.6f..1.6f,
+                    colors = SliderDefaults.colors(thumbColor = JarvisCyan, activeTrackColor = JarvisCyan)
+                )
+            } else {
+                Text(
+                    text = "Стандартный системный синтезатор речи Android (работает мгновенно, без интернета и без API-ключей).",
+                    style = MaterialTheme.typography.bodySmall.copy(color = JarvisTextSecondary)
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text("Скорость речи: ${String.format("%.2f", ttsSpeed)}x", style = MaterialTheme.typography.bodyLarge)
+                Slider(
+                    value = ttsSpeed,
+                    onValueChange = { ttsSpeed = it },
+                    valueRange = 0.5f..2.0f,
+                    colors = SliderDefaults.colors(thumbColor = JarvisCyan, activeTrackColor = JarvisCyan)
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text("Высота тона: ${String.format("%.2f", ttsPitch)}x", style = MaterialTheme.typography.bodyLarge)
+                Slider(
+                    value = ttsPitch,
+                    onValueChange = { ttsPitch = it },
+                    valueRange = 0.5f..1.5f,
+                    colors = SliderDefaults.colors(thumbColor = JarvisCyan, activeTrackColor = JarvisCyan)
+                )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Add Custom Voice Button
-            OutlinedButton(
-                onClick = { showAddVoiceDialog = true },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = JarvisCyan)
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(text = "ДОБАВИТЬ СВОЙ ГОЛОС", fontWeight = FontWeight.Bold)
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Text("Скорость речи: ${String.format("%.2f", ttsSpeed)}x", style = MaterialTheme.typography.bodyLarge)
-            Slider(
-                value = ttsSpeed,
-                onValueChange = { ttsSpeed = it },
-                valueRange = 0.6f..1.6f,
-                colors = SliderDefaults.colors(thumbColor = JarvisCyan, activeTrackColor = JarvisCyan)
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Voice Test Section
             OutlinedTextField(
@@ -453,7 +542,10 @@ fun SettingsScreen(
             ) {
                 Button(
                     onClick = {
+                        preferences.ttsEngine = ttsEngine
+                        preferences.fishAudioApiKey = fishAudioApiKey
                         preferences.ttsSpeed = ttsSpeed
+                        preferences.ttsPitch = ttsPitch
                         preferences.selectedVoiceReferenceId = selectedVoiceRefId
                         isTtsPlaying = true
                         ttsHelper.speak(testTtsPhrase) {
@@ -880,7 +972,10 @@ fun SettingsScreen(
                 preferences.wakeSensitivity = wakeSensitivity
                 preferences.isOverlayEnabled = overlayEnabled
                 preferences.selectedVoiceReferenceId = selectedVoiceRefId
+                preferences.ttsEngine = ttsEngine
+                preferences.fishAudioApiKey = fishAudioApiKey.trim()
                 preferences.ttsSpeed = ttsSpeed
+                preferences.ttsPitch = ttsPitch
                 preferences.followUpTimeoutSec = followUpTimeout
 
                 // Restart service to apply runtime settings

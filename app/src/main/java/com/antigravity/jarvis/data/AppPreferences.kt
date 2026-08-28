@@ -24,10 +24,15 @@ class AppPreferences(context: Context) {
         private const val KEY_SELECTED_VOICE_REF_ID = "selected_voice_ref_id"
         private const val KEY_CUSTOM_VOICES = "custom_voices_json"
         private const val KEY_FISH_AUDIO_MODEL = "fish_audio_model"
+        private const val KEY_FISH_AUDIO_API_KEY = "fish_audio_api_key"
         private const val KEY_FOLLOW_UP_TIMEOUT = "follow_up_timeout_sec"
         private const val KEY_OVERLAY_ENABLED = "overlay_enabled"
         private const val KEY_OPERATION_MODE = "operation_mode" // "phone" or "headset"
     }
+
+    var fishAudioApiKey: String
+        get() = getSecretWithMigration(KEY_FISH_AUDIO_API_KEY)
+        set(value) = setSecret(KEY_FISH_AUDIO_API_KEY, value)
 
     var operationMode: String
         get() = prefs.getString(KEY_OPERATION_MODE, "phone") ?: "phone"

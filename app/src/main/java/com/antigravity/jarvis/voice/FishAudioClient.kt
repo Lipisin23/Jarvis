@@ -18,7 +18,6 @@ class FishAudioClient {
     companion object {
         const val TAG = "FishAudioClient"
         const val TTS_ENDPOINT = "https://api.fish.audio/v1/tts"
-        const val FIXED_API_KEY = "YOUR_FISH_AUDIO_API_KEY"
         const val DEFAULT_MODEL = "s2.1-pro-free"
     }
 
@@ -47,10 +46,16 @@ class FishAudioClient {
 
     suspend fun synthesize(
         text: String,
+        apiKey: String,
         referenceId: String? = null,
         speed: Float = 1.0f,
         model: String = DEFAULT_MODEL
     ): ByteArray? = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isBlank()) {
+            Log.w(TAG, "Fish Audio API key is not configured")
+            return@withContext null
+        }
         try {
             cancelCurrentCall()
 
@@ -66,7 +71,7 @@ class FishAudioClient {
 
             val request = Request.Builder()
                 .url(TTS_ENDPOINT)
-                .addHeader("Authorization", "Bearer $FIXED_API_KEY")
+                .addHeader("Authorization", "Bearer $cleanKey")
                 .addHeader("Content-Type", "application/json")
                 .addHeader("model", model)
                 .post(requestBody)
