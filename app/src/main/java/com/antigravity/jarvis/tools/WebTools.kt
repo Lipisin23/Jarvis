@@ -284,58 +284,142 @@ class WebTools(private val context: Context) {
     }
 
     suspend fun getQuickWeather(city: String): String = withContext(Dispatchers.IO) {
-        val candidates = cleanCityQuery(city)
+        val clean = city.trim()
+            .replace(Regex("^(?:погода|узнай погоду|скажи погоду|какая погода|прогноз погоды|прогноз)\\s*(?:в|во|на|для)?\\s*", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^(?:в|во|г\\.?|город|в\\s+городе)\\s+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s*(?:сегодня|завтра|сейчас|на улице|на день|на неделю)$", RegexOption.IGNORE_CASE), "")
+            .trim(' ', ',', '.', '!', '?')
 
-        for (candidate in candidates) {
+        var lat: Double? = null
+        var lon: Double? = null
+        var resolvedCityName = clean
+
+        val isAutoLocation = clean.isBlank() || clean.lowercase() in setOf(
+            "мой город", "здесь", "на улице", "сегодня", "сейчас", "погода", "текущий город", "тут", "за окном"
+        )
+
+        // 1. Auto-detect user's location via IP Geolocation if city is omitted or generic
+        if (isAutoLocation) {
             try {
-                val geoUrl = "https://geocoding-api.open-meteo.com/v1/search?name=${URLEncoder.encode(candidate, "UTF-8")}&count=1&language=ru&format=json"
-                val geoRequest = Request.Builder().url(geoUrl).header("User-Agent", userAgent).build()
-                val geoResponse = httpClient.newCall(geoRequest).execute()
-                val geoJson = geoResponse.body?.string() ?: continue
-                val geoObj = JsonParser.parseString(geoJson).asJsonObject
-
-                val results = geoObj.getAsJsonArray("results")
-                if (results == null || results.size() == 0) {
-                    continue
+                val ipRequest = Request.Builder()
+                    .url("http://ip-api.com/json/?lang=ru&fields=status,city,lat,lon,country")
+                    .header("User-Agent", userAgent)
+                    .build()
+                val ipResponse = httpClient.newCall(ipRequest).execute()
+                val ipJson = ipResponse.body?.string() ?: ""
+                val ipObj = JsonParser.parseString(ipJson).asJsonObject
+                if (ipObj.get("status")?.asString == "success") {
+                    lat = ipObj.get("lat")?.asDouble
+                    lon = ipObj.get("lon")?.asDouble
+                    resolvedCityName = ipObj.get("city")?.asString ?: "Текущее местоположение"
                 }
-
-                val firstResult = results.get(0).asJsonObject
-                val lat = firstResult.get("latitude").asDouble
-                val lon = firstResult.get("longitude").asDouble
-                val cityName = firstResult.get("name").asString
-
-                val weatherUrl = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&wind_speed_unit=ms&timezone=auto"
-                val weatherRequest = Request.Builder().url(weatherUrl).header("User-Agent", userAgent).build()
-                val weatherResponse = httpClient.newCall(weatherRequest).execute()
-                val weatherJson = weatherResponse.body?.string() ?: continue
-                val weatherObj = JsonParser.parseString(weatherJson).asJsonObject
-                val current = weatherObj.getAsJsonObject("current") ?: continue
-
-                val temp = current.get("temperature_2m").asDouble.let { if (it > 0) "+$it" else "$it" }
-                val apparentTemp = current.get("apparent_temperature").asDouble.let { if (it > 0) "+$it" else "$it" }
-                val humidity = current.get("relative_humidity_2m").asInt
-                val windSpeed = current.get("wind_speed_10m").asDouble
-                val code = current.get("weather_code").asInt
-                val weatherCondition = interpretWmoWeatherCode(code)
-
-                val daily = weatherObj.getAsJsonObject("daily")
-                val maxTemp = daily?.getAsJsonArray("temperature_2m_max")?.get(0)?.asDouble?.let { if (it > 0) "+$it" else "$it" }
-                val minTemp = daily?.getAsJsonArray("temperature_2m_min")?.get(0)?.asDouble?.let { if (it > 0) "+$it" else "$it" }
-                val precipProb = daily?.getAsJsonArray("precipitation_probability_max")?.get(0)?.asInt
-
-                val forecastInfo = if (minTemp != null && maxTemp != null) {
-                    " Сегодня от $minTemp°C до $maxTemp°C."
-                } else ""
-
-                val precipInfo = if (precipProb != null && precipProb > 20) {
-                    " Вероятность осадков $precipProb%."
-                } else ""
-
-                return@withContext "В городе $cityName сейчас $temp°C ($weatherCondition), ощущается как $apparentTemp°C.$forecastInfo Ветер $windSpeed м/с, влажность $humidity%.$precipInfo"
             } catch (_: Exception) {}
         }
 
-        return@withContext "Не удалось получить погоду для «$city». Проверьте название города или подключение к сети."
+        // 2. Geocode specified city
+        if (lat == null || lon == null) {
+            val normalizedQuery = when (clean.lowercase()) {
+                "питер", "спб", "санкт петербург" -> "Санкт-Петербург"
+                "мск" -> "Москва"
+                "екб" -> "Екатеринбург"
+                "новосиб" -> "Новосибирск"
+                "нижний" -> "Нижний Новгород"
+                "ростов" -> "Ростов-на-Дону"
+                else -> clean
+            }
+
+            val candidates = cleanCityQuery(normalizedQuery)
+            for (candidate in candidates) {
+                try {
+                    val encoded = URLEncoder.encode(candidate, "UTF-8")
+                    val geoUrl = "https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=1&language=ru&format=json"
+                    val geoRequest = Request.Builder().url(geoUrl).header("User-Agent", userAgent).build()
+                    val geoResponse = httpClient.newCall(geoRequest).execute()
+                    val geoJson = geoResponse.body?.string() ?: continue
+                    val geoObj = JsonParser.parseString(geoJson).asJsonObject
+                    val results = geoObj.getAsJsonArray("results")
+                    if (results != null && results.size() > 0) {
+                        val first = results.get(0).asJsonObject
+                        lat = first.get("latitude").asDouble
+                        lon = first.get("longitude").asDouble
+                        resolvedCityName = first.get("name").asString
+                        break
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+
+        // 3. Query Open-Meteo with full details & next-day forecast
+        if (lat != null && lon != null) {
+            try {
+                val weatherUrl = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&wind_speed_unit=ms&timezone=auto"
+                val weatherRequest = Request.Builder().url(weatherUrl).header("User-Agent", userAgent).build()
+                val weatherResponse = httpClient.newCall(weatherRequest).execute()
+                val weatherJson = weatherResponse.body?.string() ?: ""
+                val weatherObj = JsonParser.parseString(weatherJson).asJsonObject
+                val current = weatherObj.getAsJsonObject("current")
+
+                if (current != null) {
+                    val temp = current.get("temperature_2m").asDouble.let { if (it > 0) "+${Math.round(it)}" else "${Math.round(it)}" }
+                    val apparentTemp = current.get("apparent_temperature").asDouble.let { if (it > 0) "+${Math.round(it)}" else "${Math.round(it)}" }
+                    val humidity = current.get("relative_humidity_2m").asInt
+                    val windSpeed = current.get("wind_speed_10m").asDouble
+                    val code = current.get("weather_code").asInt
+                    val weatherCondition = interpretWmoWeatherCode(code)
+
+                    val daily = weatherObj.getAsJsonObject("daily")
+                    val maxTemp = daily?.getAsJsonArray("temperature_2m_max")?.get(0)?.asDouble?.let { if (it > 0) "+${Math.round(it)}" else "${Math.round(it)}" }
+                    val minTemp = daily?.getAsJsonArray("temperature_2m_min")?.get(0)?.asDouble?.let { if (it > 0) "+${Math.round(it)}" else "${Math.round(it)}" }
+                    val precipProb = daily?.getAsJsonArray("precipitation_probability_max")?.get(0)?.asInt
+
+                    val forecastInfo = if (minTemp != null && maxTemp != null) {
+                        " Сегодня от $minTemp°C до $maxTemp°C."
+                    } else ""
+
+                    val precipInfo = when {
+                        precipProb != null && precipProb > 40 -> " Высокая вероятность осадков ($precipProb%)."
+                        precipProb != null && precipProb > 15 -> " Возможны небольшие осадки ($precipProb%)."
+                        else -> " Без существенных осадков."
+                    }
+
+                    // Tomorrow forecast
+                    val tomorrowMax = daily?.getAsJsonArray("temperature_2m_max")?.let { if (it.size() > 1) it.get(1).asDouble else null }?.let { if (it > 0) "+${Math.round(it)}" else "${Math.round(it)}" }
+                    val tomorrowMin = daily?.getAsJsonArray("temperature_2m_min")?.let { if (it.size() > 1) it.get(1).asDouble else null }?.let { if (it > 0) "+${Math.round(it)}" else "${Math.round(it)}" }
+                    val tomorrowCode = daily?.getAsJsonArray("weather_code")?.let { if (it.size() > 1) it.get(1).asInt else null }
+                    val tomorrowCondition = tomorrowCode?.let { interpretWmoWeatherCode(it) }
+
+                    val tomorrowInfo = if (tomorrowMin != null && tomorrowMax != null && tomorrowCondition != null) {
+                        " Завтра: $tomorrowCondition, от $tomorrowMin°C до $tomorrowMax°C."
+                    } else ""
+
+                    return@withContext "В городе $resolvedCityName сейчас $temp°C ($weatherCondition), ощущается как $apparentTemp°C.$forecastInfo$precipInfo Ветер $windSpeed м/с, влажность $humidity%.$tomorrowInfo"
+                }
+            } catch (_: Exception) {}
+        }
+
+        // 4. Fallback to wttr.in
+        try {
+            val queryTarget = if (clean.isNotBlank()) URLEncoder.encode(clean, "UTF-8") else ""
+            val wttrUrl = if (queryTarget.isNotBlank()) "https://wttr.in/$queryTarget?m&format=%l:+%C,+%t+(ощущается+%f),+ветер+%w,+влажность+%h&lang=ru"
+                          else "https://wttr.in/?m&format=%l:+%C,+%t+(ощущается+%f),+ветер+%w,+влажность+%h&lang=ru"
+            val wttrRequest = Request.Builder()
+                .url(wttrUrl)
+                .header("User-Agent", "curl/7.68.0")
+                .build()
+            val wttrResponse = httpClient.newCall(wttrRequest).execute()
+            val wttrText = wttrResponse.body?.string()?.trim() ?: ""
+            if (wttrText.isNotBlank() && !wttrText.contains("Unknown location") && !wttrText.contains("404")) {
+                return@withContext "Погода: $wttrText"
+            }
+        } catch (_: Exception) {}
+
+        // 5. Final fallback to live headless web search
+        val searchResult = searchWebHeadless("погода в ${clean.ifBlank { "городе" }} на сегодня")
+        if (searchResult.isNotBlank() && !searchResult.contains("не удалось получить ответ")) {
+            return@withContext searchResult
+        }
+
+        return@withContext "Не удалось получить прогноз погоды для «$city». Пожалуйста, уточните название города."
     }
 
     private fun cleanCityQuery(rawCity: String): List<String> {
@@ -353,10 +437,12 @@ class WebTools(private val context: Context) {
         if (clean.endsWith("е", ignoreCase = true)) {
             candidates.add(clean.dropLast(1) + "а") // Москве -> Москва, Самаре -> Самара
             candidates.add(clean.dropLast(1))       // Питере -> Питер, Минске -> Минск, Париже -> Париж
+            candidates.add(clean.dropLast(1) + "ь")
         }
         if (clean.endsWith("и", ignoreCase = true)) {
             candidates.add(clean.dropLast(1) + "ь") // Казани -> Казань, Перми -> Пермь
             candidates.add(clean.dropLast(1) + "я")
+            candidates.add(clean.dropLast(1) + "а")
         }
         if (clean.endsWith("ом", ignoreCase = true) || clean.endsWith("ем", ignoreCase = true)) {
             candidates.add(clean.dropLast(2))
@@ -372,10 +458,10 @@ class WebTools(private val context: Context) {
             0 -> "ясно"
             1, 2, 3 -> "переменная облачность"
             45, 48 -> "туман"
-            51, 53, 55 -> "морось"
+            51, 53, 55 -> "небольшой дождь"
             61, 63, 65 -> "дождь"
             71, 73, 75 -> "снегопад"
-            77 -> "снежные зерна"
+            77 -> "снег"
             80, 81, 82 -> "ливень"
             85, 86 -> "метель"
             95, 96, 99 -> "гроза"

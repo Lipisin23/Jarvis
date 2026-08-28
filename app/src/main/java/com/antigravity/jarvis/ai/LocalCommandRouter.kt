@@ -51,7 +51,12 @@ object LocalCommandRouter {
     /** Broader deterministic command set used when the device has no validated internet. */
     fun routeOffline(userText: String): LocalCommand? {
         routeLiteral(userText)?.let { return it }
-        extractPayload(userText, weatherPatterns)?.let { return LocalCommand.Weather(it.ifBlank { "Москва" }) }
+        extractPayload(userText, weatherPatterns)?.let {
+            val cleanedCity = it.replace(Regex("^(?:в|во|на|для)\\s+", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s*(?:сегодня|завтра|сейчас|на улице)$", RegexOption.IGNORE_CASE), "")
+                .trim()
+            return LocalCommand.Weather(cleanedCity)
+        }
         val normalized = userText.trim().lowercase()
 
         Regex("^\\s*(?:нажми|кликни|тапни)(?:\\s+на)?\\s+(.+?)\\s*$", RegexOption.IGNORE_CASE)
