@@ -889,6 +889,7 @@ class JarvisVoiceService : Service() {
 
         val (toolName, arguments) = when (command) {
             is LocalCommand.Search -> "search_web" to mapOf("query" to command.query)
+            is LocalCommand.Weather -> "get_weather" to mapOf("city" to command.city)
             is LocalCommand.TypeText -> "text" to mapOf("input" to command.text)
             is LocalCommand.OpenApp -> "open_app" to mapOf("app_name" to command.appName)
             is LocalCommand.Tap -> "tap" to mapOf("target" to command.target)

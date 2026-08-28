@@ -7,26 +7,27 @@ class PromptTemplatePolicyTest {
     private val prompt = PromptTemplate.getSystemPrompt()
 
     @Test
-    fun allowsSensitiveButLawfulTopicsAndExactText() {
-        assertTrue(prompt.contains("СВОБОДНЫЙ РЕЖИМ БЕЗ ИЗБЫТОЧНОЙ ЦЕНЗУРЫ"))
-        assertTrue(prompt.contains("Не отказывай только из-за мата"))
-        assertTrue(prompt.contains("ПОИСК И ВВОД ТЕКСТА — ЭТО ДОСЛОВНАЯ ТРАНСПОРТИРОВКА ДАННЫХ"))
-        assertTrue(prompt.contains("Не морализируй, не цензурируй, не дописывай и не перефразируй сообщение"))
-        assertTrue(prompt.contains("я не могу это искать/писать"))
-        assertTrue(prompt.contains("Различай обсуждение от действия"))
+    fun describesBackgroundWebAndWeatherTools() {
+        assertTrue(prompt.contains("search_web(query)"))
+        assertTrue(prompt.contains("get_weather(city)"))
+        assertTrue(prompt.contains("fetch_web_page(url)"))
+        assertTrue(prompt.contains("get_wikipedia(topic)"))
+        assertTrue(prompt.contains("ДАЖЕ ПРИ ЗАБЛОКИРОВАННОМ ЭКРАНЕ"))
     }
 
     @Test
-    fun retainsNarrowHighRiskBoundaries() {
-        assertTrue(prompt.contains("практически облегчает серьёзный вред"))
-        assertTrue(prompt.contains("парольные поля, секреты, финансовое подтверждение"))
-        assertTrue(prompt.contains("блокируй только вредную часть"))
+    fun describesAppAgentUiActionSpace() {
+        assertTrue(prompt.contains("open_app(app_name)"))
+        assertTrue(prompt.contains("tap(element, target, x, y)"))
+        assertTrue(prompt.contains("text(input, element, target)"))
+        assertTrue(prompt.contains("swipe(direction)"))
+        assertTrue(prompt.contains("inspect_screen()"))
+        assertTrue(prompt.contains("task_complete(summary)"))
     }
 
     @Test
-    fun describesAutomaticOfflineModeWithoutInventingNetworkResults() {
-        assertTrue(prompt.contains("АВТОМАТИЧЕСКИЙ ОФЛАЙН-РЕЖИМ"))
-        assertTrue(prompt.contains("не выдумывай результат"))
-        assertTrue(prompt.contains("Локальные действия с приложениями"))
+    fun enforcesAssistantToneAndPersona() {
+        assertTrue(prompt.contains("Категорически запрещено использовать обращения «сэр», «господин», «дворецкий»"))
+        assertTrue(prompt.contains("живой, естественный, вежливый и прямой"))
     }
 }

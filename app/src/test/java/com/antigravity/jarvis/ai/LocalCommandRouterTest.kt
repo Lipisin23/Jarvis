@@ -32,6 +32,7 @@ class LocalCommandRouterTest {
     @Test
     fun offlineRouterSupportsCoreDeviceCommands() {
         assertEquals(LocalCommand.OpenApp("телеграм"), LocalCommandRouter.routeOffline("Открой телеграм"))
+        assertEquals(LocalCommand.Weather("Москве"), LocalCommandRouter.routeOffline("Какая погода в Москве"))
         assertEquals(LocalCommand.Flashlight(true), LocalCommandRouter.routeOffline("Включи фонарик"))
         assertEquals(LocalCommand.Timer(300), LocalCommandRouter.routeOffline("Поставь таймер на 5 минут"))
         assertTrue(LocalCommandRouter.routeOffline("Сколько заряда батареи") is LocalCommand.Battery)

@@ -6,6 +6,7 @@ package com.antigravity.jarvis.ai
  */
 sealed interface LocalCommand {
     data class Search(val query: String) : LocalCommand
+    data class Weather(val city: String) : LocalCommand
     data class TypeText(val text: String) : LocalCommand
     data class OpenApp(val appName: String) : LocalCommand
     data class Tap(val target: String) : LocalCommand
@@ -33,6 +34,10 @@ object LocalCommandRouter {
         Regex("^\\s*напиши\\s+(?:текст|в\\s+поле|сюда|здесь)\\s*[:,-]?\\s+(.+?)\\s*$", RegexOption.IGNORE_CASE)
     )
 
+    private val weatherPatterns = listOf(
+        Regex("^\\s*(?:какая\\s+погода|скажи\\s+погоду|узнай\\s+погоду|прогноз\\s+погоды|погода)(?:\\s+(?:в|на|для))?\\s*(.*?)\\s*$", RegexOption.IGNORE_CASE)
+    )
+
     /** Commands that must always bypass the cloud model, even while online. */
     fun routeLiteral(userText: String): LocalCommand? {
         extractPayload(userText, searchPatterns)?.let { return LocalCommand.Search(it) }
@@ -43,6 +48,7 @@ object LocalCommandRouter {
     /** Broader deterministic command set used when the device has no validated internet. */
     fun routeOffline(userText: String): LocalCommand? {
         routeLiteral(userText)?.let { return it }
+        extractPayload(userText, weatherPatterns)?.let { return LocalCommand.Weather(it.ifBlank { "Москва" }) }
         val normalized = userText.trim().lowercase()
 
         Regex("^\\s*(?:нажми|кликни|тапни)(?:\\s+на)?\\s+(.+?)\\s*$", RegexOption.IGNORE_CASE)
