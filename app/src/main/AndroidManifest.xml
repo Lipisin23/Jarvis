@@ -40,13 +40,7 @@
     <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="true" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
-
-    <!-- Required for SpeechRecognizer on Android 11+ -->
-    <queries>
-        <intent>
-            <action android:name="android.speech.RecognitionService" />
-        </intent>
-    </queries>
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <application
         android:name=".JarvisApp"

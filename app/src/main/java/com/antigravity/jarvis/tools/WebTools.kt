@@ -1,10 +1,8 @@
 package com.antigravity.jarvis.tools
 
-import android.content.Context
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -20,24 +18,24 @@ import java.util.concurrent.TimeUnit
  * Headless Internal Web Surfing & Search Engine.
  * Operates 100% in the background, even when screen is locked or in pocket.
  */
-class WebTools(private val context: Context) {
+class WebTools {
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)
-        .dns(object : Dns {
-            override fun lookup(hostname: String): List<InetAddress> {
-                if (hostname.equals("localhost", ignoreCase = true) || hostname.endsWith(".local", ignoreCase = true)) {
-                    throw UnknownHostException("Local network addresses are not allowed")
-                }
-                val addresses = Dns.SYSTEM.lookup(hostname)
-                if (addresses.isEmpty() || addresses.any(::isForbiddenAddress)) {
-                    throw UnknownHostException("Private or reserved network addresses are not allowed")
-                }
-                return addresses
+        .followSslRedirects(false)
+        .build()
+
+    /** Arbitrary pages still reject explicit local/private hosts and redirects. */
+    private val pageHttpClient = httpClient.newBuilder()
+        .addNetworkInterceptor { chain ->
+            val host = chain.request().url.host
+            if (isForbiddenLiteralHost(host)) {
+                throw UnknownHostException("Local network addresses are not allowed")
             }
-        })
+            chain.proceed(chain.request())
+        }
         .build()
 
     private val userAgent = "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36"
@@ -65,11 +63,12 @@ class WebTools(private val context: Context) {
                 .post(formBody)
                 .build()
 
-            val response = httpClient.newCall(request).execute()
-            val html = response.body?.string() ?: ""
+            val html = httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) "" else response.body?.string().orEmpty()
+            }
 
             if (html.isNotBlank()) {
-                val doc = Jsoup.parse(html)
+                val doc = Jsoup.parse(html, "https://lite.duckduckgo.com/lite/")
                 val snippets = doc.select(".result-snippet")
                 val links = doc.select(".result-link")
                 val extracted = mutableListOf<String>()
@@ -77,7 +76,7 @@ class WebTools(private val context: Context) {
                 for (i in 0 until minOf(snippets.size, links.size)) {
                     val title = links[i].text().trim()
                     val snippet = snippets[i].text().trim()
-                    val rawUrl = links[i].attr("href").trim()
+                    val rawUrl = normalizeSearchResultUrl(links[i].attr("abs:href"))
 
                     if (title.isNotBlank() && snippet.isNotBlank()) {
                         extracted.add("• $title ($rawUrl)\n  $snippet")
@@ -100,18 +99,20 @@ class WebTools(private val context: Context) {
                 .header("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7")
                 .build()
 
-            val response = httpClient.newCall(request).execute()
-            val html = response.body?.string() ?: ""
+            val html = httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) "" else response.body?.string().orEmpty()
+            }
 
             if (html.isNotBlank()) {
-                val doc = Jsoup.parse(html)
+                val doc = Jsoup.parse(html, "https://html.duckduckgo.com/html/")
                 val results = doc.select(".result")
                 val extracted = mutableListOf<String>()
 
                 for (el in results) {
                     val title = el.select(".result__title a").text().trim()
                     val snippet = el.select(".result__snippet").text().trim()
-                    val rawUrl = el.select(".result__url").text().trim()
+                    val resultLink = el.selectFirst(".result__title a")
+                    val rawUrl = normalizeSearchResultUrl(resultLink?.attr("abs:href").orEmpty())
 
                     if (title.isNotBlank() && snippet.isNotBlank()) {
                         extracted.add("• $title ($rawUrl)\n  $snippet")
@@ -125,12 +126,19 @@ class WebTools(private val context: Context) {
             }
         } catch (_: Exception) {}
 
-        // 3. Fallback to DuckDuckGo Instant Answer API
+        // 3. Independent fallback: Wikipedia full-text search (not an exact-title lookup).
+        // This remains useful when DuckDuckGo changes its HTML or rate-limits the device.
+        val wikipediaSearch = searchWikipedia(cleanQuery, maxResults)
+        if (wikipediaSearch != null) return@withContext wikipediaSearch
+
+        // 4. Fallback to DuckDuckGo Instant Answer API
         try {
             val apiUrl = "https://api.duckduckgo.com/?q=$encoded&format=json&no_html=1&skip_disambig=1"
             val req = Request.Builder().url(apiUrl).header("User-Agent", userAgent).build()
-            val res = httpClient.newCall(req).execute()
-            val json = res.body?.string() ?: ""
+            val json = httpClient.newCall(req).execute().use { response ->
+                if (!response.isSuccessful) "" else response.body?.string().orEmpty()
+            }
+            if (json.isBlank()) throw IllegalStateException("Пустой ответ поискового сервиса")
             val obj = JsonParser.parseString(json).asJsonObject
 
             val abstractText = obj.get("AbstractText")?.asString ?: ""
@@ -141,7 +149,7 @@ class WebTools(private val context: Context) {
             }
         } catch (_: Exception) {}
 
-        // 4. Fallback to Wikipedia API
+        // 5. Last chance: exact Wikipedia summary.
         val wikiSummary = getWikipediaSummary(cleanQuery)
         if (!wikiSummary.contains("не найдена", ignoreCase = true)) {
             return@withContext wikiSummary
@@ -172,7 +180,7 @@ class WebTools(private val context: Context) {
                 .header("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7")
                 .build()
 
-            val html = httpClient.newCall(request).execute().use { response ->
+            val html = pageHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     return@withContext "Страница вернула ошибку HTTP ${response.code}."
                 }
@@ -247,11 +255,25 @@ class WebTools(private val context: Context) {
         return bytes.size == 16 && (bytes[0] and 0xFE) == 0xFC
     }
 
+    private fun isForbiddenLiteralHost(host: String): Boolean {
+        if (host.equals("localhost", ignoreCase = true) || host.endsWith(".local", ignoreCase = true)) {
+            return true
+        }
+        val isIpv4Literal = Regex("^(?:\\d{1,3}\\.){3}\\d{1,3}$").matches(host)
+        val isIpv6Literal = host.contains(':')
+        if (!isIpv4Literal && !isIpv6Literal) return false
+        return try {
+            isForbiddenAddress(InetAddress.getByName(host))
+        } catch (_: Exception) {
+            true
+        }
+    }
+
     /**
      * Fetches instant encyclopedic summary from Wikipedia in Russian without ads
      */
     suspend fun getWikipediaSummary(topic: String): String = withContext(Dispatchers.IO) {
-        val encoded = URLEncoder.encode(topic.trim(), "UTF-8")
+        val encoded = URLEncoder.encode(topic.trim(), "UTF-8").replace("+", "%20")
         val wikiUrl = "https://ru.wikipedia.org/api/rest_v1/page/summary/$encoded"
 
         return@withContext try {
@@ -260,12 +282,12 @@ class WebTools(private val context: Context) {
                 .header("User-Agent", userAgent)
                 .build()
 
-            val response = httpClient.newCall(request).execute()
-            if (!response.isSuccessful) {
-                return@withContext "Статья «$topic» в Википедии не найдена."
+            val json = httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext "Статья «$topic» в Википедии не найдена."
+                }
+                response.body?.string().orEmpty()
             }
-
-            val json = response.body?.string() ?: ""
             val obj = JsonParser.parseString(json).asJsonObject
 
             val title = obj.get("title")?.asString ?: topic
@@ -283,10 +305,42 @@ class WebTools(private val context: Context) {
         }
     }
 
+    private fun searchWikipedia(query: String, maxResults: Int): String? {
+        return try {
+            val encoded = URLEncoder.encode(query, "UTF-8")
+            val url = "https://ru.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encoded&utf8=1&format=json&srlimit=${maxResults.coerceIn(1, 6)}"
+            val request = Request.Builder().url(url).header("User-Agent", userAgent).build()
+            val json = httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                response.body?.string().orEmpty()
+            }
+            if (json.isBlank()) return null
+
+            val results = JsonParser.parseString(json).asJsonObject
+                .getAsJsonObject("query")
+                ?.getAsJsonArray("search")
+                ?: return null
+            val extracted = results.mapNotNull { item ->
+                val obj = item.asJsonObject
+                val title = obj.get("title")?.asString?.trim().orEmpty()
+                val snippetHtml = obj.get("snippet")?.asString.orEmpty()
+                val snippet = Jsoup.parse(snippetHtml).text().trim()
+                if (title.isBlank() || snippet.isBlank()) return@mapNotNull null
+                val articlePath = URLEncoder.encode(title.replace(' ', '_'), "UTF-8").replace("+", "%20")
+                "• $title (https://ru.wikipedia.org/wiki/$articlePath)\n  $snippet"
+            }
+            extracted.takeIf { it.isNotEmpty() }?.let {
+                "=== РЕЗУЛЬТАТЫ ПОИСКА В ВИКИПЕДИИ ($query) ===\n" + it.joinToString("\n\n")
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun getQuickWeather(city: String): String = withContext(Dispatchers.IO) {
         val clean = city.trim()
             .replace(Regex("^(?:погода|узнай погоду|скажи погоду|какая погода|прогноз погоды|прогноз)\\s*(?:в|во|на|для)?\\s*", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("^(?:в|во|г\\.?|город|в\\s+городе)\\s+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^(?:в\\s+городе|во|в|г\\.?|город)\\s+", RegexOption.IGNORE_CASE), "")
             .replace(Regex("\\s*(?:сегодня|завтра|сейчас|на улице|на день|на неделю)$", RegexOption.IGNORE_CASE), "")
             .trim(' ', ',', '.', '!', '?')
 
@@ -302,15 +356,16 @@ class WebTools(private val context: Context) {
         if (isAutoLocation) {
             try {
                 val ipRequest = Request.Builder()
-                    .url("http://ip-api.com/json/?lang=ru&fields=status,city,lat,lon,country")
+                    .url("https://ipwho.is/?lang=ru&fields=success,city,latitude,longitude,country")
                     .header("User-Agent", userAgent)
                     .build()
-                val ipResponse = httpClient.newCall(ipRequest).execute()
-                val ipJson = ipResponse.body?.string() ?: ""
+                val ipJson = httpClient.newCall(ipRequest).execute().use { response ->
+                    if (!response.isSuccessful) "" else response.body?.string().orEmpty()
+                }
                 val ipObj = JsonParser.parseString(ipJson).asJsonObject
-                if (ipObj.get("status")?.asString == "success") {
-                    lat = ipObj.get("lat")?.asDouble
-                    lon = ipObj.get("lon")?.asDouble
+                if (ipObj.get("success")?.asBoolean == true) {
+                    lat = ipObj.get("latitude")?.asDouble
+                    lon = ipObj.get("longitude")?.asDouble
                     resolvedCityName = ipObj.get("city")?.asString ?: "Текущее местоположение"
                 }
             } catch (_: Exception) {}
@@ -334,8 +389,10 @@ class WebTools(private val context: Context) {
                     val encoded = URLEncoder.encode(candidate, "UTF-8")
                     val geoUrl = "https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=1&language=ru&format=json"
                     val geoRequest = Request.Builder().url(geoUrl).header("User-Agent", userAgent).build()
-                    val geoResponse = httpClient.newCall(geoRequest).execute()
-                    val geoJson = geoResponse.body?.string() ?: continue
+                    val geoJson = httpClient.newCall(geoRequest).execute().use { response ->
+                        if (!response.isSuccessful) "" else response.body?.string().orEmpty()
+                    }
+                    if (geoJson.isBlank()) continue
                     val geoObj = JsonParser.parseString(geoJson).asJsonObject
                     val results = geoObj.getAsJsonArray("results")
                     if (results != null && results.size() > 0) {
@@ -354,8 +411,10 @@ class WebTools(private val context: Context) {
             try {
                 val weatherUrl = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&wind_speed_unit=ms&timezone=auto"
                 val weatherRequest = Request.Builder().url(weatherUrl).header("User-Agent", userAgent).build()
-                val weatherResponse = httpClient.newCall(weatherRequest).execute()
-                val weatherJson = weatherResponse.body?.string() ?: ""
+                val weatherJson = httpClient.newCall(weatherRequest).execute().use { response ->
+                    if (!response.isSuccessful) "" else response.body?.string().orEmpty()
+                }
+                if (weatherJson.isBlank()) throw IllegalStateException("Пустой ответ сервиса погоды")
                 val weatherObj = JsonParser.parseString(weatherJson).asJsonObject
                 val current = weatherObj.getAsJsonObject("current")
 
@@ -406,26 +465,21 @@ class WebTools(private val context: Context) {
                 .url(wttrUrl)
                 .header("User-Agent", "curl/7.68.0")
                 .build()
-            val wttrResponse = httpClient.newCall(wttrRequest).execute()
-            val wttrText = wttrResponse.body?.string()?.trim() ?: ""
+            val wttrText = httpClient.newCall(wttrRequest).execute().use { response ->
+                if (!response.isSuccessful) "" else response.body?.string()?.trim().orEmpty()
+            }
             if (wttrText.isNotBlank() && !wttrText.contains("Unknown location") && !wttrText.contains("404")) {
                 return@withContext "Погода: $wttrText"
             }
         } catch (_: Exception) {}
 
-        // 5. Final fallback to live headless web search
-        val searchResult = searchWebHeadless("погода в ${clean.ifBlank { "городе" }} на сегодня")
-        if (searchResult.isNotBlank() && !searchResult.contains("не удалось получить ответ")) {
-            return@withContext searchResult
-        }
-
-        return@withContext "Не удалось получить прогноз погоды для «$city». Пожалуйста, уточните название города."
+        return@withContext "Не удалось получить данные погодных сервисов для «$city». Проверьте интернет или уточните название населённого пункта."
     }
 
     private fun cleanCityQuery(rawCity: String): List<String> {
         val clean = rawCity.trim()
             .replace(Regex("^(?:погода|узнай погоду|скажи погоду|какая погода)\\s*(?:в|во|на)?\\s*", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("^(?:в|во|г\\.?|город|в\\s+городе)\\s+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^(?:в\\s+городе|во|в|г\\.?|город)\\s+", RegexOption.IGNORE_CASE), "")
             .trim(' ', ',', '.', '!', '?')
 
         if (clean.isBlank()) return listOf("Москва")
@@ -445,7 +499,16 @@ class WebTools(private val context: Context) {
             candidates.add(clean.dropLast(1) + "а")
         }
         if (clean.endsWith("ом", ignoreCase = true) || clean.endsWith("ем", ignoreCase = true)) {
-            candidates.add(clean.dropLast(2))
+            val stem = clean.dropLast(2)
+            if (clean.endsWith("ом", ignoreCase = true)) {
+                // Russian instrumental adjective -> possible neuter/masculine nominative forms.
+                candidates.add(stem + "ое")
+                candidates.add(stem + "ый")
+            } else {
+                candidates.add(stem + "ее")
+                candidates.add(stem + "ий")
+            }
+            candidates.add(stem)
         }
         if (clean.endsWith("у", ignoreCase = true) || clean.endsWith("ю", ignoreCase = true)) {
             candidates.add(clean.dropLast(1) + "а")
@@ -467,6 +530,16 @@ class WebTools(private val context: Context) {
             95, 96, 99 -> "гроза"
             else -> "облачно"
         }
+    }
+
+    private fun normalizeSearchResultUrl(rawUrl: String): String {
+        val parsed = rawUrl.trim().toHttpUrlOrNull() ?: return rawUrl.trim()
+        val redirectedTarget = if (parsed.host.endsWith("duckduckgo.com", ignoreCase = true)) {
+            parsed.queryParameter("uddg")?.toHttpUrlOrNull()
+        } else {
+            null
+        }
+        return (redirectedTarget ?: parsed).toString()
     }
 
     private companion object {

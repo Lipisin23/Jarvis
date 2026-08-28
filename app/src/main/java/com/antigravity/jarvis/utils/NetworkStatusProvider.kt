@@ -13,7 +13,21 @@ class NetworkStatusProvider(context: Context) {
         val manager = connectivityManager ?: return false
         val network = manager.activeNetwork ?: return false
         val capabilities = manager.getNetworkCapabilities(network) ?: return false
-        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        return NetworkAvailabilityPolicy.isUsable(
+            hasInternetCapability = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+            isValidated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+            isVpn = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        )
+    }
+}
+
+internal object NetworkAvailabilityPolicy {
+    /**
+     * Android may leave a working VPN without VALIDATED while the tunnel starts,
+     * changes its exit node, or blocks Google's validation probe. The VPN still
+     * exposes INTERNET and real requests are the authoritative connectivity check.
+     */
+    fun isUsable(hasInternetCapability: Boolean, isValidated: Boolean, isVpn: Boolean): Boolean {
+        return hasInternetCapability && (isValidated || isVpn)
     }
 }

@@ -36,6 +36,7 @@ class OverlayHudManager(
 ) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val visibilityPolicy = HudVisibilityPolicy()
 
     private var overlayView: View? = null
     private var isShowing = false
@@ -54,6 +55,7 @@ class OverlayHudManager(
     }
 
     fun show(isTest: Boolean = false) {
+        if (!visibilityPolicy.canShow()) return
         val hasPermission = Settings.canDrawOverlays(context) || Settings.canDrawOverlays(context.applicationContext)
         if (!hasPermission) {
             Log.w("OverlayHudManager", "Cannot show HUD: overlay permission is not granted in system settings")
@@ -65,6 +67,7 @@ class OverlayHudManager(
         }
 
         mainHandler.post {
+            if (!visibilityPolicy.canShow()) return@post
             try {
                 if (overlayView != null && (overlayView?.isAttachedToWindow == true || overlayView?.parent != null)) {
                     isShowing = true
@@ -120,6 +123,11 @@ class OverlayHudManager(
         }
     }
 
+    fun showForNewInteraction(isTest: Boolean = false) {
+        visibilityPolicy.beginInteraction()
+        show(isTest)
+    }
+
     fun hide() {
         mainHandler.post {
             cancelTestDismissTimer()
@@ -127,9 +135,14 @@ class OverlayHudManager(
         }
     }
 
+    private fun dismissByUser() {
+        visibilityPolicy.dismissByUser()
+        hide()
+    }
+
     fun showTestHud(durationMs: Long = 6000L) {
         cancelTestDismissTimer()
-        show(isTest = true)
+        showForNewInteraction(isTest = true)
         updateState(HudState.LISTENING, "Тест HUD: Оверлей успешно отображается на экране!")
         mainHandler.postDelayed({
             if (isShowing) {
@@ -246,7 +259,7 @@ class OverlayHudManager(
                 elevation = dp(10f).toFloat()
             }
 
-            // Clicking anywhere on the body of the HUD acts as the voice button (like Arc Reactor in app)
+            // The card acts like the in-app voice button, but never dismisses its own window.
             setOnClickListener {
                 onActionClick?.invoke()
             }
@@ -302,7 +315,7 @@ class OverlayHudManager(
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(12f), dp(4f), dp(8f), dp(4f))
             setOnClickListener {
-                hide()
+                dismissByUser()
             }
         }
         headerRow.addView(closeHint)

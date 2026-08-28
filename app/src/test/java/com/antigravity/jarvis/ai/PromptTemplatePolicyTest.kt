@@ -21,4 +21,13 @@ class PromptTemplatePolicyTest {
         assertTrue(prompt.contains("Категорически запрещено использовать обращения «сэр», «господин», «дворецкий»"))
         assertTrue(prompt.contains("живой, естественный, вежливый и прямой"))
     }
+
+    @Test
+    fun routesWeatherAndInternetRequestsToHeadlessTools() {
+        assertTrue(prompt.contains("get_weather(location)"))
+        assertTrue(prompt.contains("search_web(query, max_results)"))
+        assertTrue(prompt.contains("read_web_page(url)"))
+        assertTrue(prompt.contains("работают при заблокированном экране"))
+        assertTrue(prompt.contains("не открывай браузер"))
+    }
 }

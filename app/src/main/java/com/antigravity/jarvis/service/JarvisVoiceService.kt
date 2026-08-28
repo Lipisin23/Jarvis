@@ -40,8 +40,9 @@ import com.antigravity.jarvis.utils.NetworkStatusProvider
 import com.antigravity.jarvis.voice.SoundEffectManager
 import com.antigravity.jarvis.voice.SpeechRecognizerHelper
 import com.antigravity.jarvis.voice.TextToSpeechHelper
-import com.antigravity.jarvis.voice.WakeWordDetector
+import com.antigravity.jarvis.voice.WakePhraseMatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -161,7 +162,6 @@ class JarvisVoiceService : Service() {
     private lateinit var brain: JarvisBrain
     private lateinit var ttsHelper: TextToSpeechHelper
     private lateinit var speechRecognizerHelper: SpeechRecognizerHelper
-    private lateinit var wakeWordDetector: WakeWordDetector
     private lateinit var overlayHudManager: OverlayHudManager
     private lateinit var audioManager: AudioManager
     private lateinit var networkStatusProvider: NetworkStatusProvider
@@ -180,10 +180,6 @@ class JarvisVoiceService : Service() {
     // Distinguishes between manual button/headset trigger (no keyword needed) and passive room hearing (keyword mandatory)
     private var isManualTrigger = false
     private var isPassiveKeywordMonitoring = false
-    private var keywordDetectedInCurrentSession = false
-    private var passiveRecognitionFailures = 0
-    private var passiveVoiceDetected = false
-    private var useVadWakeFallback = false
     private var commandRecognitionRetries = 0
     private var commandRecognizerReady = false
     private val headsetTriggerGate = HeadsetTriggerGate()
@@ -212,14 +208,13 @@ class JarvisVoiceService : Service() {
         brain = sharedBrain ?: JarvisBrain(preferences, toolRegistry).also { sharedBrain = it }
         ttsHelper = TextToSpeechHelper(this, preferences)
         overlayHudManager = OverlayHudManager(this) {
-            handleVoiceButtonPress()
+            handleHudPanelPress()
         }
 
         acquireWakeLock()
         registerUnlockReceiver()
         initMediaSessionForBluetoothHeadset()
         initSpeechRecognizer()
-        initWakeWordDetector()
         startForegroundServiceWithNotification()
 
         if (preferences.isWakeWordEnabled) {
@@ -302,8 +297,7 @@ class JarvisVoiceService : Service() {
         } catch (error: Exception) {
             Log.w("JarvisVoiceService", "Unable to release media session", error)
         }
-        wakeWordDetector.stop()
-        speechRecognizerHelper.stopListening()
+        speechRecognizerHelper.destroy()
         ttsHelper.shutdown()
         soundEffectManager.shutdown()
         overlayHudManager.hide()
@@ -321,8 +315,6 @@ class JarvisVoiceService : Service() {
         cancelFollowUpTimer()
         cancelPassiveRestart()
         cancelCommandStart()
-        wakeWordDetector.stop()
-
         if (_serviceState.value == JarvisState.IDLE_WAKE_WORD ||
             _serviceState.value == JarvisState.CHECKING_WAKE_WORD ||
             _serviceState.value == JarvisState.LISTENING_USER_COMMAND ||
@@ -333,7 +325,6 @@ class JarvisVoiceService : Service() {
             overlayHudManager.hide()
             isManualTrigger = false
             isPassiveKeywordMonitoring = false
-            keywordDetectedInCurrentSession = false
             _liveTranscript.value = ""
             _serviceState.value = JarvisState.IDLE_WAKE_WORD
         }
@@ -449,7 +440,21 @@ class JarvisVoiceService : Service() {
         }
     }
 
-    private fun stopCurrentInteraction() {
+    private fun handleHudPanelPress() {
+        val behavior = HudPressPolicy.behaviorFor(_serviceState.value)
+        when (behavior.action) {
+            VoiceButtonAction.START_LISTENING -> triggerManualVoiceInteraction()
+            VoiceButtonAction.INTERRUPT_AND_LISTEN -> {
+                ttsHelper.stop()
+                triggerManualVoiceInteraction()
+            }
+            VoiceButtonAction.STOP_CURRENT -> stopCurrentInteraction(
+                keepHudVisible = behavior.keepHudVisible
+            )
+        }
+    }
+
+    private fun stopCurrentInteraction(keepHudVisible: Boolean = false) {
         cancelFollowUpTimer()
         cancelPassiveRestart()
         cancelCommandStart()
@@ -458,32 +463,18 @@ class JarvisVoiceService : Service() {
         processingJob?.cancel()
         processingJob = null
         speechRecognizerHelper.stopListening()
-        wakeWordDetector.pause()
         ttsHelper.stop()
         releaseBluetoothSco()
-        overlayHudManager.hide()
+        if (keepHudVisible) {
+            overlayHudManager.updateState(HudState.IDLE, "Нажмите панель, чтобы начать новый запрос")
+        } else {
+            overlayHudManager.hide()
+        }
         isManualTrigger = false
         isPassiveKeywordMonitoring = false
-        keywordDetectedInCurrentSession = false
         _liveTranscript.value = ""
         _serviceState.value = JarvisState.IDLE_WAKE_WORD
         if (preferences.isWakeWordEnabled) startWakeWordListening()
-    }
-
-    private fun initWakeWordDetector() {
-        wakeWordDetector = WakeWordDetector(
-            context = this,
-            preferences = preferences,
-            onVoiceLevelUpdate = { level ->
-                if (_serviceState.value == JarvisState.IDLE_WAKE_WORD) {
-                    _rmsLevel.value = level
-                }
-            }
-        ) {
-            mainHandler.post {
-                onVoiceAcousticTriggered()
-            }
-        }
     }
 
     private fun initSpeechRecognizer() {
@@ -500,9 +491,6 @@ class JarvisVoiceService : Service() {
             }
 
             override fun onSpeechStarted() {
-                if (isPassiveKeywordMonitoring) {
-                    passiveVoiceDetected = true
-                }
                 if (_serviceState.value == JarvisState.FOLLOW_UP_WAITING) {
                     cancelFollowUpTimer()
                 }
@@ -510,20 +498,11 @@ class JarvisVoiceService : Service() {
 
             override fun onRmsChanged(rmsdB: Float) {
                 _rmsLevel.value = rmsdB
-                if (isPassiveKeywordMonitoring && rmsdB > 2f) {
-                    passiveVoiceDetected = true
-                }
-                if (_serviceState.value == JarvisState.FOLLOW_UP_WAITING && rmsdB > -2f) {
-                    cancelFollowUpTimer()
-                }
             }
 
             override fun onPartialResults(partialText: String) {
                 if (isPassiveKeywordMonitoring) {
-                    passiveRecognitionFailures = 0
-                    if (containsWakeWord(partialText)) {
-                        activateKeywordInCurrentStream(partialText)
-                    }
+                    // Accuracy is more important than latency here: wake only on a completed phrase.
                     return
                 }
 
@@ -540,30 +519,24 @@ class JarvisVoiceService : Service() {
 
             override fun onFinalResult(recognizedText: String) {
                 if (isPassiveKeywordMonitoring) {
-                    passiveRecognitionFailures = 0
-                    passiveVoiceDetected = false
-                    if (recognizedText.isNotBlank() && containsWakeWord(recognizedText)) {
-                        activateKeywordInCurrentStream(recognizedText)
-                        keywordDetectedInCurrentSession = false
-                        handleSpeechRecognitionResult(recognizedText)
+                    isPassiveKeywordMonitoring = false
+                    if (WakePhraseMatcher.matchesExactly(
+                            recognizedText,
+                            preferences.getWakeWordList()
+                        )
+                    ) {
+                        handleWakePhraseRecognized()
                     } else {
-                        isPassiveKeywordMonitoring = false
-                        schedulePassiveKeywordRestart()
+                        schedulePassiveKeywordRestart(120L)
                     }
                     return
                 }
 
-                if (keywordDetectedInCurrentSession) {
-                    keywordDetectedInCurrentSession = false
-                }
                 if (recognizedText.isNotBlank()) {
                     _liveTranscript.value = stripWakePrefix(recognizedText)
                     handleSpeechRecognitionResult(recognizedText)
                 } else {
-                    if (_serviceState.value == JarvisState.CHECKING_WAKE_WORD) {
-                        // Silent return if no wake word detected
-                        returnToIdleWakeWord()
-                    } else if (_serviceState.value == JarvisState.FOLLOW_UP_WAITING) {
+                    if (_serviceState.value == JarvisState.FOLLOW_UP_WAITING) {
                         returnToIdleWakeWord()
                     } else {
                         handleVoiceError("Речь не распознана")
@@ -575,27 +548,16 @@ class JarvisVoiceService : Service() {
                 Log.w("JarvisVoiceService", "Speech recognizer error: $errorMessage ($errorCode)")
                 if (isPassiveKeywordMonitoring) {
                     isPassiveKeywordMonitoring = false
-                    val expectedSilence = errorCode == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
-                            errorCode == android.speech.SpeechRecognizer.ERROR_NO_MATCH
-                    if (!expectedSilence || passiveVoiceDetected) {
-                        passiveRecognitionFailures++
-                    }
-                    passiveVoiceDetected = false
-
-                    if (passiveRecognitionFailures >= 2) {
-                        enableVadWakeFallback()
-                    } else {
-                        schedulePassiveKeywordRestart(
-                            if (errorCode == android.speech.SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 900L else 300L
-                        )
+                    if (errorCode != SpeechRecognizerHelper.ERROR_MODEL &&
+                        errorCode != SpeechRecognizerHelper.ERROR_PERMISSION
+                    ) {
+                        schedulePassiveKeywordRestart(800L)
                     }
                     return
                 }
 
-                val retryableCommandError = errorCode == android.speech.SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
-                        errorCode == android.speech.SpeechRecognizer.ERROR_CLIENT ||
-                        errorCode == android.speech.SpeechRecognizer.ERROR_AUDIO ||
-                        (errorCode == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT && !commandRecognizerReady)
+                val retryableCommandError = errorCode == SpeechRecognizerHelper.ERROR_AUDIO &&
+                        !commandRecognizerReady
                 if (_serviceState.value == JarvisState.LISTENING_USER_COMMAND &&
                     retryableCommandError && commandRecognitionRetries < 1
                 ) {
@@ -616,30 +578,29 @@ class JarvisVoiceService : Service() {
         })
     }
 
-    /**
-     * Called when voice energy is heard in the room.
-     * Quietly transcribes speech to verify if the wake word ("джарвис", "дипсик") was spoken.
-     */
-    private fun onVoiceAcousticTriggered() {
-        if (_serviceState.value != JarvisState.IDLE_WAKE_WORD) return
-        if (preferences.operationMode == "headset") return
+    private fun handleWakePhraseRecognized() {
+        speechRecognizerHelper.stopListening()
+        _liveTranscript.value = ""
+        _serviceState.value = JarvisState.SPEAKING
 
-        cancelFollowUpTimer()
-        wakeWordDetector.pause()
-        ttsHelper.stop()
-
-        isManualTrigger = false
-        _serviceState.value = JarvisState.CHECKING_WAKE_WORD
-
-        if (preferences.operationMode == "headset" && isBluetoothHeadsetConnected()) {
-            enableBluetoothScoIfConnected()
+        val greeting = "Я тебя слушаю"
+        if (preferences.isOverlayEnabled) {
+            overlayHudManager.showForNewInteraction()
+            overlayHudManager.updateState(HudState.SPEAKING, greeting)
         }
-
-        // Start listening quietly to verify if the spoken words contain "джарвис" or "дипсик"
-        speechRecognizerHelper.startListening(
-            SpeechRecognizerHelper.RecognitionMode.KEYWORD,
-            preferences.getWakeWordList()
-        )
+        addMessage(ChatMessage(sender = SenderType.JARVIS, text = greeting))
+        ttsHelper.speak(greeting) {
+            mainHandler.post {
+                if (resourcesReleased || _serviceState.value != JarvisState.SPEAKING) return@post
+                _serviceState.value = JarvisState.LISTENING_USER_COMMAND
+                commandRecognitionRetries = 0
+                commandRecognizerReady = false
+                if (preferences.isOverlayEnabled) {
+                    overlayHudManager.updateState(HudState.LISTENING, "Слушаю вас...")
+                }
+                scheduleCommandRecognition(120L)
+            }
+        }
     }
 
     /**
@@ -650,9 +611,7 @@ class JarvisVoiceService : Service() {
         cancelPassiveRestart()
         cancelCommandStart()
         isPassiveKeywordMonitoring = false
-        keywordDetectedInCurrentSession = false
         speechRecognizerHelper.stopListening()
-        wakeWordDetector.pause()
         ttsHelper.stop()
 
         isManualTrigger = true
@@ -669,7 +628,7 @@ class JarvisVoiceService : Service() {
 
         _serviceState.value = JarvisState.LISTENING_USER_COMMAND
         if (preferences.isOverlayEnabled) {
-            overlayHudManager.show()
+            overlayHudManager.showForNewInteraction()
             overlayHudManager.updateState(HudState.LISTENING, "Слушаю вас...")
         }
 
@@ -680,66 +639,6 @@ class JarvisVoiceService : Service() {
     }
 
     private fun handleSpeechRecognitionResult(rawText: String) {
-        val wakeWordList = preferences.getWakeWordList()
-
-        // 1. If we were checking passive room speech:
-        if (_serviceState.value == JarvisState.CHECKING_WAKE_WORD && !isManualTrigger) {
-            val isWakeWord = containsWakeWord(rawText)
-
-            if (!isWakeWord) {
-                // User said "привет", "да", "алло" or random room sound -> SILENTLY IGNORE!
-                Log.d("JarvisVoiceService", "Ignored non-wake speech: \"$rawText\"")
-                returnToIdleWakeWord()
-                return
-            }
-
-            // User REALLY called Jarvis!
-            var cleanCommand = rawText.trim()
-            val prefixes = mutableListOf("эй", "слушай", "привет", "ок", "ассистент")
-            val allWakeWords = wakeWordList
-            val fullPrefixes = mutableListOf<String>()
-            for (w in allWakeWords) {
-                for (p in prefixes) {
-                    fullPrefixes.add("$p $w")
-                }
-                fullPrefixes.add(w)
-            }
-
-            for (prefix in fullPrefixes) {
-                if (cleanCommand.lowercase().startsWith(prefix)) {
-                    cleanCommand = cleanCommand.substring(prefix.length).trim(',', ' ', '!', '?')
-                    break
-                }
-            }
-
-            // If user only called the assistant name -> respond "Да, я слушаю." and listen for command
-            if (cleanCommand.isBlank()) {
-                val greeting = "Да, я слушаю."
-                _serviceState.value = JarvisState.SPEAKING
-                if (preferences.isOverlayEnabled) {
-                    overlayHudManager.show()
-                    overlayHudManager.updateState(HudState.SPEAKING, greeting)
-                }
-                soundEffectManager.playActivationSound()
-                addMessage(ChatMessage(sender = SenderType.JARVIS, text = greeting))
-                ttsHelper.speak(greeting) {
-                    mainHandler.post {
-                        enterFollowUpState()
-                    }
-                }
-                return
-            } else {
-                // User said "Джарвис, какая погода" in one breath
-                _serviceState.value = JarvisState.LISTENING_USER_COMMAND
-                if (preferences.isOverlayEnabled) {
-                    overlayHudManager.show()
-                }
-                soundEffectManager.playActivationSound()
-                processRecognizedCommand(cleanCommand)
-                return
-            }
-        }
-
         if (rawText.isBlank()) {
             returnToIdleWakeWord()
             return
@@ -774,9 +673,9 @@ class JarvisVoiceService : Service() {
             }
         }
 
-        // If user only called the assistant name without a command -> reply warmly and wait for command
+        // This also covers a manually started session where only the assistant name was spoken.
         if (cleanCommand.isBlank()) {
-            val greeting = "Да, я слушаю."
+            val greeting = "Я тебя слушаю"
             _serviceState.value = JarvisState.SPEAKING
             if (preferences.isOverlayEnabled) {
                 overlayHudManager.show()
@@ -836,6 +735,8 @@ class JarvisVoiceService : Service() {
                         enterFollowUpState()
                     }
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 addMessage(ChatMessage(sender = SenderType.JARVIS, text = "Ошибка: ${e.message}"))
                 speakSimplifiedError(e.message ?: "Ошибка")
@@ -1055,7 +956,6 @@ class JarvisVoiceService : Service() {
         overlayHudManager.hide()
         isManualTrigger = false
         isPassiveKeywordMonitoring = false
-        keywordDetectedInCurrentSession = false
         _liveTranscript.value = ""
         _serviceState.value = JarvisState.IDLE_WAKE_WORD
 
@@ -1072,48 +972,22 @@ class JarvisVoiceService : Service() {
         if (preferences.operationMode == "headset") {
             isPassiveKeywordMonitoring = false
             speechRecognizerHelper.stopListening()
-            wakeWordDetector.stop()
             return
         }
 
-        // Start the recognizer before speech begins so the first syllable of the wake name is not lost.
-        // Ambient text stays private from the UI and is discarded unless a configured wake name is heard.
-        if (preferences.isWakeWordEnabled) {
-            if (useVadWakeFallback) {
-                isPassiveKeywordMonitoring = false
-                speechRecognizerHelper.stopListening()
-                mainHandler.postDelayed({
-                    if (isRunning && preferences.isWakeWordEnabled &&
-                        preferences.operationMode != "headset" &&
-                        _serviceState.value == JarvisState.IDLE_WAKE_WORD
-                    ) {
-                        wakeWordDetector.start()
-                    }
-                }, 400L)
-                return
-            }
-            if (isPassiveKeywordMonitoring) return
-            wakeWordDetector.stop()
-            if (speechRecognizerHelper.isRecognitionAvailable()) {
-                isPassiveKeywordMonitoring = true
-                keywordDetectedInCurrentSession = false
-                passiveVoiceDetected = false
-                speechRecognizerHelper.startListening(
-                    SpeechRecognizerHelper.RecognitionMode.KEYWORD,
-                    preferences.getWakeWordList()
-                )
-            } else {
-                wakeWordDetector.start()
-            }
+        if (!preferences.isWakeWordEnabled || isPassiveKeywordMonitoring) return
+        if (!speechRecognizerHelper.isRecognitionAvailable()) {
+            Log.e("JarvisVoiceService", "Bundled sherpa-onnx speech model is unavailable")
+            return
         }
-    }
 
-    private fun containsWakeWord(text: String): Boolean {
-        val normalized = text.lowercase()
-        return preferences.getWakeWordList().any { wakeWord ->
-            Regex("(^|[^\\p{L}\\p{N}])${Regex.escape(wakeWord.lowercase())}([^\\p{L}\\p{N}]|$)")
-                .containsMatchIn(normalized)
-        }
+        // The local recognizer owns the microphone continuously and produces no system sounds.
+        // Only a completed phrase equal to a configured wake phrase can activate Jarvis.
+        isPassiveKeywordMonitoring = true
+        speechRecognizerHelper.startListening(
+            SpeechRecognizerHelper.RecognitionMode.KEYWORD,
+            preferences.getWakeWordList()
+        )
     }
 
     private fun stripWakePrefix(text: String): String {
@@ -1133,27 +1007,10 @@ class JarvisVoiceService : Service() {
         return cleaned
     }
 
-    private fun activateKeywordInCurrentStream(partialText: String) {
-        if (!isPassiveKeywordMonitoring) return
-        isPassiveKeywordMonitoring = false
-        keywordDetectedInCurrentSession = true
-        passiveRecognitionFailures = 0
-        _serviceState.value = JarvisState.LISTENING_USER_COMMAND
-        _liveTranscript.value = stripWakePrefix(partialText)
-        if (preferences.isOverlayEnabled) {
-            overlayHudManager.show()
-            overlayHudManager.updateState(HudState.LISTENING, "Слушаю вас...")
-            if (_liveTranscript.value.isNotBlank()) {
-                overlayHudManager.updateRecognizedText(_liveTranscript.value)
-            }
-        }
-    }
-
     private fun schedulePassiveKeywordRestart(delayMs: Long = 250L) {
         cancelPassiveRestart()
         if (!isRunning || !preferences.isWakeWordEnabled || preferences.operationMode == "headset") return
         isPassiveKeywordMonitoring = false
-        keywordDetectedInCurrentSession = false
         _serviceState.value = JarvisState.IDLE_WAKE_WORD
         passiveRestartRunnable = Runnable {
             passiveRestartRunnable = null
@@ -1165,24 +1022,6 @@ class JarvisVoiceService : Service() {
     private fun cancelPassiveRestart() {
         passiveRestartRunnable?.let { mainHandler.removeCallbacks(it) }
         passiveRestartRunnable = null
-    }
-
-    private fun enableVadWakeFallback() {
-        Log.w("JarvisVoiceService", "SpeechRecognizer wake loop is unstable; enabling AudioRecord fallback")
-        cancelPassiveRestart()
-        isPassiveKeywordMonitoring = false
-        keywordDetectedInCurrentSession = false
-        useVadWakeFallback = true
-        _serviceState.value = JarvisState.IDLE_WAKE_WORD
-        speechRecognizerHelper.stopListening()
-        mainHandler.postDelayed({
-            if (isRunning && preferences.isWakeWordEnabled &&
-                preferences.operationMode != "headset" &&
-                _serviceState.value == JarvisState.IDLE_WAKE_WORD
-            ) {
-                wakeWordDetector.start()
-            }
-        }, 400L)
     }
 
     private fun scheduleCommandRecognition(delayMs: Long) {

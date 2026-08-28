@@ -3,7 +3,6 @@ package com.antigravity.jarvis.tools
 import android.content.Context
 import com.antigravity.jarvis.ai.models.FunctionDefinitionDto
 import com.antigravity.jarvis.ai.models.ToolDefinitionDto
-import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
@@ -19,8 +18,7 @@ class JarvisToolRegistry(private val context: Context) {
     val appLauncherTools = AppLauncherTools(context)
     val deviceInfoTools = DeviceInfoTools(context)
     private val systemControlTools = SystemControlTools(context)
-    private val browserTools = BrowserTools(context)
-    private val gson = Gson()
+    private val webTools = WebTools()
 
     fun getOpenAiTools(): List<ToolDefinitionDto> {
         return listOf(
@@ -141,6 +139,54 @@ class JarvisToolRegistry(private val context: Context) {
             ),
             ToolDefinitionDto(
                 function = FunctionDefinitionDto(
+                    name = "get_weather",
+                    description = "Получить актуальную погоду и краткий прогноз для указанного города или населённого пункта. Работает полностью в фоне, не открывает приложения и доступен при заблокированном экране.",
+                    parameters = mapOf(
+                        "type" to "object",
+                        "properties" to mapOf(
+                            "location" to mapOf(
+                                "type" to "string",
+                                "description" to "Город или населённый пункт из запроса пользователя; для текущего местоположения передай «здесь»"
+                            )
+                        ),
+                        "required" to listOf("location")
+                    )
+                )
+            ),
+            ToolDefinitionDto(
+                function = FunctionDefinitionDto(
+                    name = "search_web",
+                    description = "Найти актуальную информацию в интернете в фоновом режиме без открытия браузера. Используй для фактов, новостей, событий и любой информации, которую нужно проверить в сети; работает при заблокированном экране.",
+                    parameters = mapOf(
+                        "type" to "object",
+                        "properties" to mapOf(
+                            "query" to mapOf("type" to "string", "description" to "Полный поисковый запрос пользователя"),
+                            "max_results" to mapOf(
+                                "type" to "integer",
+                                "minimum" to 1,
+                                "maximum" to 6,
+                                "description" to "Количество результатов, обычно 4"
+                            )
+                        ),
+                        "required" to listOf("query")
+                    )
+                )
+            ),
+            ToolDefinitionDto(
+                function = FunctionDefinitionDto(
+                    name = "read_web_page",
+                    description = "Прочитать текст HTTPS-страницы в фоне без открытия браузера. Используй после search_web, когда сниппета недостаточно для точного ответа. Работает при заблокированном экране.",
+                    parameters = mapOf(
+                        "type" to "object",
+                        "properties" to mapOf(
+                            "url" to mapOf("type" to "string", "description" to "HTTPS-адрес страницы из результатов поиска")
+                        ),
+                        "required" to listOf("url")
+                    )
+                )
+            ),
+            ToolDefinitionDto(
+                function = FunctionDefinitionDto(
                     name = "task_complete",
                     description = "Завершить задачу и сформировать итоговый голосовой ответ пользователю",
                     parameters = mapOf(
@@ -216,6 +262,21 @@ class JarvisToolRegistry(private val context: Context) {
             }
             "get_device_info" -> {
                 deviceInfoTools.getFullDeviceSummary()
+            }
+            "get_weather", "weather" -> {
+                val location = argsObj.get("location")?.asString
+                    ?: argsObj.get("city")?.asString
+                    ?: "здесь"
+                webTools.getQuickWeather(location)
+            }
+            "search_web", "web_search" -> {
+                val query = argsObj.get("query")?.asString.orEmpty()
+                val maxResults = (argsObj.get("max_results")?.asInt ?: 4).coerceIn(1, 6)
+                webTools.searchWebHeadless(query, maxResults)
+            }
+            "read_web_page", "fetch_web_page" -> {
+                val url = argsObj.get("url")?.asString.orEmpty()
+                webTools.fetchWebPageHeadless(url)
             }
             "task_complete" -> {
                 val summary = argsObj.get("summary")?.asString ?: "Задача успешно выполнена."

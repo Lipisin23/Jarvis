@@ -11,12 +11,16 @@ android {
         applicationId = "com.antigravity.jarvis"
         minSdk = 26
         targetSdk = 34
-        versionCode = 13
-        versionName = "1.6.0"
+        versionCode = 19
+        versionName = "1.7.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
+        }
+        ndk {
+            // Ship phone ABIs only; x86 variants are emulator-only and add over 70 MB.
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
 
@@ -50,6 +54,9 @@ android {
 }
 
 dependencies {
+    // Fully local, silent streaming speech recognition (wake phrase and commands).
+    implementation(files("libs/sherpa-onnx-1.13.6.aar"))
+
     // Core Android & Lifecycle
     implementation("androidx.core:core-ktx:1.12.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.7.0")

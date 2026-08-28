@@ -1,6 +1,8 @@
 package com.antigravity.jarvis.ui.screens
 
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -63,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -91,6 +94,24 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val installedVersion = remember(context.packageName) {
+        val packageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.PackageInfoFlags.of(0)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }
+        val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            packageInfo.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            packageInfo.versionCode.toLong()
+        }
+        "Версия ${packageInfo.versionName ?: "—"} ($versionCode)"
+    }
     val scope = rememberCoroutineScope()
     val ttsHelper = remember { TextToSpeechHelper(context, preferences) }
     val speechRecognizerHelper = remember { SpeechRecognizerHelper(context) }
@@ -165,7 +186,7 @@ fun SettingsScreen(
         })
 
         onDispose {
-            speechRecognizerHelper.stopListening()
+            speechRecognizerHelper.destroy()
             ttsHelper.shutdown()
         }
     }
@@ -996,7 +1017,17 @@ fun SettingsScreen(
             Text("СОХРАНИТЬ ВСЕ НАСТРОЙКИ", fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(20.dp))
+
+        Text(
+            text = installedVersion,
+            modifier = Modifier.fillMaxWidth(),
+            color = JarvisTextSecondary,
+            fontSize = 12.sp,
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
     }
 }
 
